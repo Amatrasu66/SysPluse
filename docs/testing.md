@@ -8,26 +8,36 @@ blood test app core
 blood lint app core probe
 ```
 
-Last result, in the cloud VM: 58 passed, 0 failed, 0 lint findings.
+Last result, in the cloud VM: 77 passed, 0 failed, 0 lint findings.
 
-- **`core/`, 43 tests:** every parser with normal, odd and broken input; CPU, process and network deltas including counter resets and reused PIDs; sorting and search; whole refreshes against an in-memory `/proc`, including permission errors and vanished files.
-- **`app/`, 15 tests:** every page drawn without a window at three sizes, before the first reading, with data and with every source failing; clicks and typing through the real event path; live, paused and stalled states; bounded histories; warning thresholds; peaks; the process table fitting every width; and the `ui` package's own layout linter on every page.
+- **`core/`, 56 tests:** every parser with normal, odd and broken input; CPU, process and network deltas including counter resets and reused PIDs; sorting and search; whole refreshes against an in-memory `/proc`, including permission errors and vanished files; disk, sensor, battery, GPU and connection figures from sample data; signals; alert rules; the notification message; and the settings file, damaged or not.
+- **`app/`, 21 tests:** every page drawn without a window at three sizes, before the first reading, with data and with every source failing; clicks and typing through the real event path; live, paused and stalled states; bounded histories; warning thresholds; peaks; the process table fitting every width; the pointer readout; choosing, confirming and cancelling before a process is ended; alerts; restored settings; and the `ui` package's own layout linter on every page.
 
 ## By hand in the cloud VM
 
-These are for 0.2.0 unless a row says otherwise.
+These are for 0.3.0 unless a row says otherwise.
 
 | Check | Result |
 |---|---|
-| Real window on X11 (Xvfb), all seven pages by mouse | Works |
-| Real window on Wayland (headless Sway), Ctrl+F and typing (typing in 0.1.0) | Works. Sway sees app ID `syspulse`. |
+| Real window on X11 (Xvfb), all ten pages by mouse | Works |
+| Real window on Wayland (headless Sway), Ctrl+F and typing (keyboard in 0.2.0 or earlier) | Works. Sway sees app ID `syspulse`. |
 | Mouse on Wayland | **Not tested**: the headless session has no pointer |
 | Sizes 760×480, 1180×760, 1920×1080, and 2× scale | Works |
-| Search, sort, scroll, pause and resume, change interval | Works |
-| Closing 0 to 3 s after opening, 18 times on four CPUs and 18 on one | Exit code 0 every time, after a fix this test led to |
+| Pointing at the strips on Overview, GPU, Network and Storage | Works |
+| End on a `sleep` started for the test | Asked first; Cancel left it running; End ended it |
+| End, then Force stop, on a script that ignores being asked | "Still running", then stopped |
+| As an ordinary user, ending root's process and PID 1 | Refused with the reason. Both kept running. |
+| Two programs moving 2.4 MiB/s over TCP | Both shown at 2.4 MiB/s, one down and one up |
+| Notifications on a real D-Bus session with a stand-in service | A full filesystem, a hot sensor, a low battery and the test message all arrived |
+| No notification service, and no session bus | Each named on the Alerts page |
+| Settings after a restart | Restored |
+| Settings file damaged, or its folder not writable | Starts with the usual settings; says it can't save |
+| Temperatures, fan, battery and two graphics cards | **Simulated** with files placed over `/sys/class`. The VM has none of them. |
+| Search, sort, scroll, pause, change interval | Works |
+| Closing 0 to 3 s after opening, 10 times on four CPUs and 6 on one | Exit code 0 every time |
 | Restricted to one CPU | Works |
-| Started from another folder and through a symbolic link | Works, with its font |
-| Font file missing | Falls back to the system sans-serif |
+| Started from another folder and through a symbolic link (0.2.0) | Works, with its font |
+| Font file missing (0.2.0) | Falls back to the system sans-serif |
 | No display | Clear message, exit code 1 |
 | No Vulkan driver (0.1.0) | `wgpu-native` aborts with "Failed to create surface" |
 | 2 minutes at 1-second refresh, 2× scale (0.1.0) | Memory 182 MB at the start, 189 MB at the end |
@@ -61,5 +71,11 @@ Nothing below has been done yet.
 10. Suspend and resume the laptop. Figures should settle within two refreshes.
 11. Close the window, then run `pgrep syspulse`. It should print nothing.
 12. Leave it on Overview for a minute and note its own CPU and memory on the Processes page.
+
+13. Compare the Sensors page with `sensors` and `upower -d`. Unplug the charger and check that the battery page follows.
+14. Play a video and watch the GPU page. On Intel HD 520 the figure is added up from your own programs, so it can be lower than `intel_gpu_top` shows.
+15. On the Alerts page, press "Send a test". If it says no notification service is running, start one such as mako.
+16. Start `sleep 500` in Kitty, find it on the Processes page and end it.
+17. Change the refresh rate, close SysPulse and open it again. The rate should be the one you chose.
 
 If the window doesn't open, check `vulkaninfo --summary` first.

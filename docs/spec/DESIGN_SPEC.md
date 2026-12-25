@@ -1,6 +1,6 @@
 # DESIGN_SPEC.md — SysPulse Visual & Interaction Design
 
-Revised for 0.2.0. The recorder replaced the original blue card dashboard at the owner's request.
+Revised for 0.3.0. The recorder replaced the original blue card dashboard at the owner's request.
 
 ## Direction
 
@@ -49,11 +49,14 @@ Persistent left sidebar:
 - Overview
 - CPU
 - Memory
+- GPU
 - Processes
 - Storage
 - Network
+- Sensors
+- Alerts
 - Settings at bottom.
-- The current CPU, memory, process and storage figures beside their pages.
+- The current CPU, memory, GPU, process, storage and temperature figures, and the number of active alerts, beside their pages.
 
 Main area:
 - Page title and concise description.
@@ -70,12 +73,16 @@ Main area:
 ## Detail pages
 - CPU: overall/per-core utilization and history.
 - Memory: used/available/total visualization and swap.
-- Processes: search, sortable columns PID/process/CPU/memory/state; no kill button.
-- Storage: filesystem rows with usage bars and values.
+- Processes: search, sortable columns PID/process/user/state/CPU/memory/download/upload. Choosing a row replaces the note below the table with End and Force stop, and both ask first.
+- GPU: busy strip, clock, memory and the programs using it. Says how the figure was obtained.
+- Sensors: the hottest sensor as a strip, then every temperature, fans and the battery.
+- Alerts: one row per rule with a limit and a switch, desktop notifications, then what went off.
+- Storage: filesystem rows with usage bars and values, then disk activity with reads above the line and writes below.
 - Network: interface selector, received above the line and sent below it on one scale, each labeled.
 - Settings: refresh interval and About/version.
 
 ## Interaction
+- Pointing at a strip draws one rule through every trace on that clock, with each value beside it and the time below.
 - Navigation does not restart collectors.
 - Collection continues at configured interval.
 - Show stale state if collection is delayed.

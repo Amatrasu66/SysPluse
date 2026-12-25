@@ -4,23 +4,26 @@ A native Linux system monitor written in [Blood](https://github.com/anomalyco/bl
 
 ![The SysPulse overview: CPU, memory and network traces on one strip with a shared clock, a storage bar, the busiest processes and a memory breakdown](docs/screenshots/overview.png)
 
-SysPulse records CPU, memory and network on one strip with one clock, so you can see what happened together. It opens a real window on Wayland or X11, draws it on the GPU, and reads `/proc`, `/sys` and `statvfs` itself. It has no browser engine, runs no helper programs and makes no network connections.
+SysPulse records CPU, memory and network on one strip with one clock, so you can see what happened together. It opens a real window on Wayland or X11, draws it on the GPU, and reads `/proc`, `/sys` and `statvfs` itself. It has no browser engine, runs no helper programs and never goes online.
 
 It is free and open source under the [MIT License](LICENSE).
 
-> **Status:** 0.2.0, early. Built and run on Ubuntu 24.04 in a cloud VM with a software GPU driver. **Not yet tested on Arch, Niri or real graphics hardware**; [docs/testing.md](docs/testing.md) has the checklist for that.
+> **Status:** 0.3.0, early. Built and run on Ubuntu 24.04 in a cloud VM with a software GPU driver. **Not yet tested on Arch, Niri or real graphics hardware.** That VM has no temperature sensors, battery or graphics card, so those pages were tested with simulated files; [docs/testing.md](docs/testing.md) has the checklist for that.
 
 ## What it does
 
 - **Overview:** CPU, memory and network traces on a shared clock, storage, the busiest processes and what memory is used for
 - **CPU:** the full trace with its peak, every logical CPU, average clock and load average
 - **Memory:** the full trace, a breakdown with swap, and how the figure is counted
-- **Processes:** search by name, PID or user (Ctrl+F) and sort by any column. It is read-only: there is no kill button.
-- **Storage:** every mounted disk filesystem with its use, device and type
-- **Network:** received data above the line and sent data below it, on one scale, for the interface you choose
-- **Settings:** read the system every 1, 2 or 5 seconds
+- **GPU:** how busy the graphics card is, its clock and memory, and which programs use it
+- **Processes:** search by name, PID or user (Ctrl+F) and sort by any column, including download and upload. Choose one to end it or force it to stop; SysPulse asks first.
+- **Storage:** every mounted disk filesystem with its use, device and type, plus read and write speed for each disk
+- **Network:** received data above the line and sent data below it, on one scale, for the interface you choose, and the programs moving the most
+- **Sensors:** temperatures, fans, and the battery with its charge, power, time left and wear
+- **Alerts:** a desktop notification when CPU, memory, a filesystem, a temperature or the battery passes the limit you set, and a list of what went off
+- **Settings:** read the system every 1, 2 or 5 seconds. Your choices are kept for next time.
 
-The sidebar keeps the CPU, memory, process and storage figures in view on every page.
+Point at any strip to read the exact values at that moment, on every trace at once. The sidebar keeps the main figures in view on every page.
 
 When something can't be read, the page says so instead of showing zero. The header says whether the figures are live, paused or no longer updating. The pen at the end of each trace lifts while you are paused.
 
@@ -28,7 +31,7 @@ When something can't be read, the page says so instead of showing zero. The head
 |---|---|
 | ![CPU page](docs/screenshots/cpu.png) | ![Memory page](docs/screenshots/memory.png) |
 | ![Processes page](docs/screenshots/processes.png) | ![Storage page](docs/screenshots/storage.png) |
-| ![Network page](docs/screenshots/network.png) | ![Settings page](docs/screenshots/settings.png) |
+| ![Network page](docs/screenshots/network.png) | ![Alerts page](docs/screenshots/alerts.png) |
 
 These are captures of the running program at 2× scale, taken in the VM it was built in.
 
@@ -80,6 +83,11 @@ The binary finds `wgpu-native` inside the project folder, and its font in `asset
 | Process memory | `/proc/<pid>/stat` | Resident pages. Shared pages count in every process that uses them. |
 | Storage % | `/proc/self/mounts`, `statvfs` | Used ÷ (used + available to you), as `df` does it |
 | Network rate | `/proc/net/dev` | Bytes ÷ time between two readings |
+| Program download, upload | The kernel's TCP connection list, `/proc/<pid>/fd` | Bytes acknowledged and received on the program's connections. TCP only, not counting this computer talking to itself. |
+| Disk activity | `/proc/diskstats` | Bytes ÷ time. "Busy" is the share of time the disk had work. |
+| GPU % | `gpu_busy_percent`, or `/proc/<pid>/fdinfo` | The driver's own figure on AMD. Elsewhere, the time your programs kept the busiest engine going. |
+| Temperatures, fans | `/sys/class/hwmon` | As the sensor reports them |
+| Battery | `/sys/class/power_supply` | Charge ÷ full charge. Time left is charge ÷ present power. |
 
 The first reading has nothing to compare with, so rates show "—" for well under a second. Strips keep the last 120 readings and leave a gap where there was no data.
 
@@ -87,7 +95,7 @@ The first reading has nothing to compare with, so rates show "—" for well unde
 
 ```mermaid
 flowchart LR
-    K["/proc, /sys, statvfs"] --> C[Collector<br/>background worker]
+    K["/proc, /sys, kernel"] --> C[Collector<br/>background worker]
     C -- one snapshot --> S[State<br/>and histories]
     S -- one request --> C
     S --> V[Pages]
@@ -104,17 +112,19 @@ blood test app core
 blood lint app core probe
 ```
 
-Last run in the cloud VM: 58 tests passed (43 data engine, 15 window), with no lint findings. The figures were also compared with `free`, `df`, `ps` and sysfs under load. See [docs/testing.md](docs/testing.md).
+Last run in the cloud VM: 77 tests passed (56 data engine, 21 window), with no lint findings. The figures were also compared with `free`, `df`, `ps` and sysfs under load. See [docs/testing.md](docs/testing.md).
 
 ## Performance
 
-Measured in the VM at the default size and 2-second refresh: about 2.8% of one CPU core (three 12-second runs) and 145 MB of resident memory. Drawing there runs on the CPU (Mesa llvmpipe), which accounts for nearly all of that time; expect different numbers with a real GPU. One reading of about 90 processes takes about 1 ms.
+Measured in the VM at the default size and 2-second refresh: about 3.8% of one CPU core (two 10-second runs) and 153 MB of resident memory. Drawing there runs on the CPU (Mesa llvmpipe), which accounts for nearly all of that time; expect different numbers with a real GPU. One reading of about 90 processes takes about 5 ms; most of that is finding which program owns each connection.
 
 ## Known limitations
 
 - Network mounts are listed but not sized, because an unreachable server would block the reading.
-- No GPU, temperature, battery, disk I/O or per-process network figures.
-- Settings aren't saved between runs.
+- Download and upload per program count TCP only. QUIC, which many video sites use, is UDP and isn't included.
+- For programs of other users, network and GPU use show as "—".
+- GPU use isn't available with NVIDIA's own driver or Intel's newer `xe` driver.
+- Desktop notifications need a notification service, such as mako or dunst.
 - If no Vulkan driver is found, the graphics library aborts with its own error message.
 
 The full list is in [docs/known-limitations.md](docs/known-limitations.md).
@@ -123,8 +133,7 @@ The full list is in [docs/known-limitations.md](docs/known-limitations.md).
 
 1. Verify on Arch Linux with Niri and Intel graphics
 2. Draw less often to lower idle use
-3. Disk I/O rates and temperatures
-4. Remember settings
+3. GPU use on `xe`
 
 ## Contributing
 

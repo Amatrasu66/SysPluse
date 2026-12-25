@@ -25,7 +25,8 @@ Follow [Build and run](README.md#build-and-run). `./tools/build.sh` fetches ever
 ## Rules that don't bend
 
 - Show a figure only if it was read. Name the problem when it wasn't.
-- No network connections, no telemetry and no files written.
+- Nothing goes online: no internet connections and no telemetry. The only file written is the settings file.
+- Never end a process without asking first, and check it is still the one that was chosen.
 - Never read or store process command lines.
 - Don't edit `pkg/`. It holds Blood's own sources, unmodified.
 
