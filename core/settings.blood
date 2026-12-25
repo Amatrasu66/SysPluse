@@ -12,6 +12,8 @@ pub struct Settings {
     /// The interface chosen on the Network page; `.None` follows the default route.
     pub interface: Option<str> = .None
     pub alerts: AlertRules = AlertRules {}
+    /// The light theme instead of the dark one.
+    pub light: bool = false
 }
 
 priv const SORT_NAMES: [(SortKey, str); 8] = [
@@ -25,6 +27,7 @@ priv fn AlertKind.name(k: AlertKind) -> str {
 
 pub fn settings_text(s: Settings) -> str {
     let out = "# SysPulse settings. Changes made here are read the next time it starts.\n"
+    out.push("theme = ${if s.light { "light" } else { "dark" }}\n")
     out.push("interval = ${s.interval_s}\n")
     for (key, name) in SORT_NAMES { if key == s.sort { out.push("sort = $name ${if s.descending { "down" } else { "up" }}\n") } }
     if s.interface is .Some(name) { out.push("interface = $name\n") }
@@ -55,6 +58,7 @@ pub fn parse_settings(text: str) -> Settings {
             let n = std.num.parse_u64(value) ?? 0
             for known in INTERVALS { if n == known { out.interval_s = n } }
         }
+        if key == "theme" && (value == "light" || value == "dark") { out.light = value == "light" }
         if key == "sort" && words.len() == 2 && (words[1] == "up" || words[1] == "down") {
             for (k, name) in SORT_NAMES { if name == words[0] { out.sort = k; out.descending = words[1] == "down" } }
         }
