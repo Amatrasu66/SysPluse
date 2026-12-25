@@ -1,0 +1,21 @@
+# Blood store, build outputs
+.blood/
+/syspulse
+/syspulse-probe
+/build/
+*.o
+*.obj
+
+# Official Blood packages fetched by tools/fetch-blood-ui.sh (pinned commit)
+/pkg/
+
+# Editors, environment, logs
+*.swp
+*~
+.idea/
+.vscode/
+.DS_Store
+.env
+.env.*
+*.log
+.claude/settings.local.json
