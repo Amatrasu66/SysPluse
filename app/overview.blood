@@ -1,5 +1,10 @@
 namespace syspulse.app
 
+const MIDDLE_H: f32 = 232.0
+const BOTTOM_H: f32 = 226.0
+/// A process row and the gap under it.
+const PROCESS_ROW: f32 = 34.0
+
 /// One headline figure: label, value, context and its trend.
 priv fn metric(
     mut v: ui.View<Msg>, key: str, w: f32, label: str, r: Reading, lvl: Level, look: Look,
@@ -115,7 +120,7 @@ pub fn memory_breakdown(mut v: ui.View<Msg>, m: syspulse.core.MemoryMetrics, wid
     }
 }
 
-priv fn top_processes(mut v: ui.View<Msg>, snap: syspulse.core.Snapshot, w: f32, h: ui.Sizing, look: Look) {
+priv fn top_processes(mut v: ui.View<Msg>, snap: syspulse.core.Snapshot, w: f32, h: ui.Sizing, rows: u64, look: Look) {
     v.col("top", ui.Box { w: .Fixed(w), h, gap: 4.0, style: look.card }) { mut v =>
         v.row("head", ui.Box { align: .Center, h: .Fixed(28.0) }) { mut v =>
             v.text("title", "Top processes by CPU", look.heading)
@@ -126,7 +131,7 @@ priv fn top_processes(mut v: ui.View<Msg>, snap: syspulse.core.Snapshot, w: f32,
         match snap.processes {
             .Ok(list) => {
                 let order = syspulse.core.select(list.items, "", syspulse.core.SortOrder { key: .Cpu, descending: true })
-                for i in 0..std.num.min(order.len(), 5) {
+                for i in 0..std.num.min(order.len(), rows) {
                     let p = list.items[order[i]]
                     v.row_ix(i, ui.Box { align: .Center, h: .Fixed(30.0) }) { mut v =>
                         v.text("name", fit_text(p.name, 32), look.body)
@@ -177,15 +182,15 @@ pub fn swap_text(m: syspulse.core.MemoryMetrics) -> str {
     "${syspulse.core.bytes_text(m.swap_used)} of ${syspulse.core.bytes_text(m.swap_total)}"
 }
 
-priv fn cpu_history(mut v: ui.View<Msg>, s: State, w: f32, look: Look) {
-    v.col("history", ui.Box { w: .Fixed(w), h: .Fixed(232.0), gap: 12.0, style: look.card }) { mut v =>
+priv fn cpu_history(mut v: ui.View<Msg>, s: State, w: f32, extra: f32, look: Look) {
+    v.col("history", ui.Box { w: .Fixed(w), h: .Fixed(MIDDLE_H + extra), gap: 12.0, style: look.card }) { mut v =>
         v.text("title", "CPU history", look.heading)
-        percent_chart(mut v, "chart", s, s.cpu, w - 2.0 * CARD_PAD, 122.0, look)
+        percent_chart(mut v, "chart", s, s.cpu, w - 2.0 * CARD_PAD, 122.0 + extra, look)
     }
 }
 
-priv fn memory_panel(mut v: ui.View<Msg>, snap: syspulse.core.Snapshot, w: f32, look: Look) {
-    v.col("in_use", ui.Box { w: .Fixed(w), h: .Fixed(232.0), gap: 14.0, style: look.card }) { mut v =>
+priv fn memory_panel(mut v: ui.View<Msg>, snap: syspulse.core.Snapshot, w: f32, extra: f32, look: Look) {
+    v.col("in_use", ui.Box { w: .Fixed(w), h: .Fixed(MIDDLE_H + extra), gap: 14.0, style: look.card }) { mut v =>
         v.text("title", "Memory in use", look.heading)
         match snap.memory {
             .Ok(m) => {
@@ -197,7 +202,7 @@ priv fn memory_panel(mut v: ui.View<Msg>, snap: syspulse.core.Snapshot, w: f32, 
     }
 }
 
-pub fn overview(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, look: Look) {
+pub fn overview(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, extra: f32, look: Look) {
     // Two rows of cards, and one column of panels, once there isn't room for more.
     let narrow = w < 760.0
     let per_row: u64 = if narrow { 2 } else { 4 }
@@ -208,20 +213,23 @@ pub fn overview(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: 
         }
     }
     if narrow {
-        cpu_history(mut v, s, w, look)
-        memory_panel(mut v, snap, w, look)
-        top_processes(mut v, snap, w, .Hug, look)
+        cpu_history(mut v, s, w, 0.0, look)
+        memory_panel(mut v, snap, w, 0.0, look)
+        top_processes(mut v, snap, w, .Hug, 5, look)
         system_info(mut v, s, snap, w, .Hug, look)
         return
     }
     let left = ((w - GAP) * 0.6).floor()
     let right = w - GAP - left
+    // Half the spare height goes to whole process rows, the rest to the history chart.
+    let extra_rows = (extra / 2.0 / PROCESS_ROW).to_u64()
+    let lower = extra_rows.to_f32() * PROCESS_ROW
     v.row("middle", ui.Box { gap: GAP }) { mut v =>
-        cpu_history(mut v, s, left, look)
-        memory_panel(mut v, snap, right, look)
+        cpu_history(mut v, s, left, extra - lower, look)
+        memory_panel(mut v, snap, right, extra - lower, look)
     }
-    v.row("bottom", ui.Box { gap: GAP, h: .Fixed(226.0) }) { mut v =>
-        top_processes(mut v, snap, left, .Fill, look)
+    v.row("bottom", ui.Box { gap: GAP, h: .Fixed(BOTTOM_H + lower) }) { mut v =>
+        top_processes(mut v, snap, left, .Fill, 5 + extra_rows, look)
         system_info(mut v, s, snap, right, .Fill, look)
     }
 }

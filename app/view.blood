@@ -94,6 +94,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let look = Look.new(mut v)
     let base = v.style(ui.Style { bg: .Some(bg()) })
     let w = std.num.max((v.width() - SIDEBAR_W - 2.0 * PAGE_PAD).floor(), 420.0)
+    // Height beyond the size the pages are laid out for; charts and lists grow into it.
+    let extra = std.num.max((v.height() - 760.0).floor(), 0.0)
     v.key(ui.KeyIn.Char { ch: 'f' }, ui.Mods { cmd: true }, .Find)
     v.row("root", ui.Box { w: .Fill, h: .Fill, style: base }) { mut v =>
         sidebar(mut v, s, look)
@@ -109,11 +111,11 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 if s.page == .Settings { settings_page(mut v, s, look); return }
                 let .Some(snap) = s.latest else { waiting(mut v, look); return }
                 match s.page {
-                    .Overview => overview(mut v, s, snap, w, look)
-                    .Cpu => cpu_page(mut v, s, snap, w, look)
-                    .Memory => memory_page(mut v, s, snap, w, look)
+                    .Overview => overview(mut v, s, snap, w, extra, look)
+                    .Cpu => cpu_page(mut v, s, snap, w, extra, look)
+                    .Memory => memory_page(mut v, s, snap, w, extra, look)
                     .Storage => storage_page(mut v, snap, w, look)
-                    .Network => network_page(mut v, s, snap, w, look)
+                    .Network => network_page(mut v, s, snap, w, extra, look)
                     .Processes | .Settings => {}
                 }
             }

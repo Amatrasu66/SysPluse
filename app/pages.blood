@@ -14,7 +14,7 @@ priv fn load_text(snap: syspulse.core.Snapshot) -> str {
     }
 }
 
-pub fn cpu_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, look: Look) {
+pub fn cpu_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, extra: f32, look: Look) {
     let inner = w - 2.0 * CARD_PAD
     let c = match snap.cpu {
         .Ok(c) => c
@@ -23,6 +23,8 @@ pub fn cpu_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: 
             return
         }
     }
+    // The default height has room for two rows of CPUs; more take from the chart's share.
+    let room = std.num.max(extra - 38.0 * (c.cores.len().to_f32() / 2.0 - 2.0), 0.0).floor()
     v.col("total", ui.Box { gap: 10.0, style: look.card }) { mut v =>
         v.row("head", ui.Box { align: .Center, gap: 14.0 }) { mut v =>
             v.text("title", "Total use", look.heading)
@@ -30,7 +32,7 @@ pub fn cpu_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: 
             v.spacer("gap", .Fill, .Fixed(1.0))
             v.text("value", syspulse.core.percent_text(c.percent), look.value)
         }
-        percent_chart(mut v, "chart", s, s.cpu, inner, 180.0, look)
+        percent_chart(mut v, "chart", s, s.cpu, inner, 180.0 + room, look)
     }
     v.col("cores", ui.Box { gap: 10.0, style: look.card }) { mut v =>
         v.text("title", "Logical CPUs", look.heading)
@@ -79,7 +81,7 @@ priv fn memory_figures(mut v: ui.View<Msg>, m: syspulse.core.MemoryMetrics, w: f
     }
 }
 
-pub fn memory_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, look: Look) {
+pub fn memory_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, extra: f32, look: Look) {
     let inner = w - 2.0 * CARD_PAD
     let m = match snap.memory {
         .Ok(m) => m
@@ -96,7 +98,7 @@ pub fn memory_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, 
             v.spacer("gap", .Fill, .Fixed(1.0))
             v.text("value", syspulse.core.percent_text(p), look.value)
         }
-        percent_chart(mut v, "chart", s, s.memory, inner, 160.0, look)
+        percent_chart(mut v, "chart", s, s.memory, inner, 160.0 + extra, look)
     }
     let (stacked, half) = halves(w)
     if stacked {
@@ -152,7 +154,9 @@ pub fn processes_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapsho
     v.row("tools", ui.Box { gap: GAP, align: .Center }) { mut v =>
         let st = v.style(ui.Style {
             bg: .Some(surface()), border_w: 1.0, border: .Some(border()), radius: 6.0, pad: ui.Insets.xy(12.0, 8.0)
-            color: .Some(text()), font: ui.Font.sized(15.0, ui.FACE_REGULAR)
+            // Dimmed while it only shows its prompt.
+            color: .Some(if s.query.is_empty() { secondary() } else { text() }), caret_ink: .Some(text())
+            font: ui.Font.sized(15.0, ui.FACE_REGULAR)
         })
         v.field("search", "Search name, PID or user", s.query, ui.FieldSpec { w: .Fixed(340.0), h: .Fixed(38.0), style: st }) { move q =>
             Msg.Query { text: move q }
@@ -241,19 +245,19 @@ pub fn storage_page(mut v: ui.View<Msg>, snap: syspulse.core.Snapshot, w: f32, l
 }
 
 /// One direction of `i`: its rate now, its history and its total.
-priv fn direction(mut v: ui.View<Msg>, s: State, i: syspulse.core.InterfaceMetrics, receiving: bool, w: f32, look: Look) {
+priv fn direction(mut v: ui.View<Msg>, s: State, i: syspulse.core.InterfaceMetrics, receiving: bool, w: f32, extra: f32, look: Look) {
     v.col(if receiving { "rx" } else { "tx" }, ui.Box { w: .Fixed(w), gap: 10.0, style: look.card }) { mut v =>
         v.text("title", if receiving { "Receiving (download)" } else { "Sending (upload)" }, look.heading)
         v.text("rate", syspulse.core.rate_text(if receiving { i.rx_rate } else { i.tx_rate }), look.value)
         for n in s.nets {
-            if n.name == i.name { rate_chart(mut v, "chart", s, if receiving { n.rx } else { n.tx }, w - 2.0 * CARD_PAD, 170.0, look) }
+            if n.name == i.name { rate_chart(mut v, "chart", s, if receiving { n.rx } else { n.tx }, w - 2.0 * CARD_PAD, 170.0 + extra, look) }
         }
         divider(mut v, "rule")
         fact(mut v, "total", if receiving { "Total received" } else { "Total sent" }, syspulse.core.bytes_text(if receiving { i.rx_total } else { i.tx_total }), look)
     }
 }
 
-pub fn network_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, look: Look) {
+pub fn network_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, extra: f32, look: Look) {
     let net = match snap.network {
         .Ok(n) => n
         .Err(e) => {
@@ -281,12 +285,12 @@ pub fn network_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot,
     }
     let (stacked, half) = halves(w)
     if stacked {
-        direction(mut v, s, shown, true, half, look)
-        direction(mut v, s, shown, false, half, look)
+        direction(mut v, s, shown, true, half, extra, look)
+        direction(mut v, s, shown, false, half, extra, look)
     } else {
         v.row("both", ui.Box { gap: GAP }) { mut v =>
-            direction(mut v, s, shown, true, half, look)
-            direction(mut v, s, shown, false, half, look)
+            direction(mut v, s, shown, true, half, extra, look)
+            direction(mut v, s, shown, false, half, extra, look)
         }
     }
     v.col("info", ui.Box { gap: 4.0, style: look.card }) { mut v =>

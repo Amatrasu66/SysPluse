@@ -6,6 +6,9 @@ priv const DRAIN_MS: i64 = 30
 /// The first reading has nothing to compare with, so the second follows after this long.
 priv const SETTLE_MS: i64 = 600
 
+/// The longest a one-CPU system holds the window for a reading, per look.
+priv const ONE_CPU_WAIT_NS: u64 = 50_000_000
+
 /// Owns the collector. Each request yields one snapshot; closing `requests` ends it. Both channels
 /// hold one item, so nothing piles up behind a slow reading.
 priv fn collect(requests: std.sync.Channel<()>, results: std.sync.Channel<syspulse.core.Snapshot>)
@@ -30,11 +33,13 @@ priv fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
 
 /// One message: takes a finished reading, asks for the next, then updates the window's own state.
 priv fn handle(mut s: State, move msg: Msg, requests: std.sync.Channel<()>, results: std.sync.Channel<syspulse.core.Snapshot>, mut cmds: ui.Cmds<Msg>)
-    needs { std.sys.Clock }
+    needs { std.sys.Clock, std.tasks.Tasks }
 {
     s.now_ns = std.sys.Clock.now()
     if msg is .Drain {
-        if results.try_recv() is .Ok(snap) {
+        // With one CPU the pool has one slot, and only a waiting task lends it to the worker.
+        let wait_ns: u64 = if std.tasks.Tasks.width() > 1 { 0 } else { ONE_CPU_WAIT_NS }
+        if results.recv_timeout(wait_ns) is .Ok(snap) {
             s.asked = false
             s.receive(move snap)
         }
@@ -47,7 +52,7 @@ priv fn handle(mut s: State, move msg: Msg, requests: std.sync.Channel<()>, resu
 
 /// Runs the window until it closes. Answers false when none could be opened.
 priv fn run_window(mut s: State, requests: std.sync.Channel<()>, results: std.sync.Channel<syspulse.core.Snapshot>) -> bool
-    needs { ui.WindowHost, std.sys.Clock }
+    needs { ui.WindowHost, std.sys.Clock, std.tasks.Tasks }
 {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
@@ -58,7 +63,8 @@ priv fn run_window(mut s: State, requests: std.sync.Channel<()>, results: std.sy
             handle(mut s, move msg, requests, results, mut cmds)
         })
         if r.open_count() > 0 { opened = true }
-        if !more { return opened }
+        // A window that never opened won't by trying again: the display or the GPU driver is missing.
+        if !more || !opened && r.open_error_count() > 0 { return opened }
     }
 }
 
