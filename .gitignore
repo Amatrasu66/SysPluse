@@ -20,3 +20,4 @@
 .env.*
 *.log
 .claude/settings.local.json
+/.deps/
