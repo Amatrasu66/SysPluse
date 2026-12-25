@@ -1,0 +1,27 @@
+/// The C calls behind sockets, signals and notifications. std's `std.sys.Net` only makes IP
+/// sockets, and these need netlink and Unix ones.
+namespace syspulse.core
+
+/// A byte slice crosses as pointer and length, which is how all of these take their buffers.
+pub shareable extern service LinuxSys {
+    priv fn socket(domain: i32, kind: i32, protocol: i32) -> i32 fails { std.os.Errno } = "socket";
+    priv fn connect(fd: i32, address: [u8]) -> i32 fails { std.os.Errno } = "connect";
+    priv fn setsockopt(fd: i32, level: i32, name: i32, value: [u8]) -> i32 fails { std.os.Errno } = "setsockopt";
+    priv fn read(fd: i32, mut into: [u8]) -> i64 fails { std.os.Errno } = "read";
+    priv fn write(fd: i32, bytes: [u8]) -> i64 fails { std.os.Errno } = "write";
+    priv fn close(fd: i32) -> i32 = "close";
+    priv fn getuid() -> u32 = "getuid";
+    priv fn pidfd_open(pid: i32, flags: u32) -> i32 fails { std.os.Errno } = "pidfd_open";
+    priv fn pidfd_send_signal(fd: i32, signal: i32, info: Option<std.ffi.Ptr<u8>>, flags: u32) -> i32 fails { std.os.Errno } = "pidfd_send_signal";
+}
+
+fn hang_up(fd: i32) needs { LinuxSys } { let _ = LinuxSys.close(fd) }
+
+/// Bounds every read and write on `fd`, so a silent peer can't hold up the readings.
+fn set_timeout(fd: i32, seconds: u64) needs { LinuxSys } fails { std.os.Errno } {
+    let limit = std.bytes.Bytes.new()
+    limit.push_u64_le(seconds)
+    limit.push_u64_le(0)
+    // SOL_SOCKET with SO_RCVTIMEO and SO_SNDTIMEO.
+    for name in [20i32, 21] { let _ = LinuxSys.setsockopt(fd, 1, name, limit)? }
+}

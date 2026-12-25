@@ -1,8 +1,8 @@
 /// SysPulse's data engine: pure `/proc` parsers and metric calculations, plus the collectors that
-/// read the host through `std.sys.Fs`. The single C binding is `statvfs(3)`, which std lacks.
+/// read the host through `std.sys.Fs`. `linux.blood` and `statvfs.blood` hold the only C bindings, for calls std lacks.
 Package {
     name: "syspulse.core"
     caps: []
     test_caps: [.Fs, .Clock]
-    ffi: Ffi { symbols: ["statvfs"] }
+    ffi: Ffi { symbols: ["statvfs", "socket", "connect", "setsockopt", "read", "write", "close", "getuid", "pidfd_open", "pidfd_send_signal"] }
 }

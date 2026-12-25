@@ -45,7 +45,7 @@ test "owners resolve from status and passwd" {
 }
 
 priv fn row(pid: u64, name: str, cpu: Option<f64>, memory: u64) -> ProcessInfo {
-    ProcessInfo { pid, name: name.clone(), user: .Some("ana"), state: 'S', cpu, memory }
+    ProcessInfo { pid, started: 1, name: name.clone(), user: .Some("ana"), state: 'S', cpu, memory }
 }
 
 test "selection filters by name, PID or user and sorts by any column" {

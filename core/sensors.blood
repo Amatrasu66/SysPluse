@@ -1,0 +1,111 @@
+/// Temperatures, fans and batteries from sysfs. Every file is optional: a laptop, a desktop and a
+/// virtual machine each have a different set.
+namespace syspulse.core
+
+pub struct Temperature {
+    pub label: str
+    pub celsius: f64
+    /// Where the hardware itself calls the reading critical.
+    pub critical: Option<f64>
+}
+
+pub struct Fan { pub label: str, pub rpm: u64 }
+
+pub struct Sensors {
+    pub temperatures: Vec<Temperature>
+    pub fans: Vec<Fan>
+}
+
+/// The hottest reading.
+pub fn Sensors.hottest(s: Sensors) -> Option<Temperature> {
+    let best: Option<Temperature> = .None
+    for t in s.temperatures {
+        if best is .Some(b) && b.celsius >= t.celsius { continue }
+        best = .Some(t.clone())
+    }
+    best
+}
+
+/// What a driver's chip measures, in words, or the driver's own name.
+pub fn chip_label(chip: str) -> str {
+    match chip {
+        "coretemp" | "k10temp" | "zenpower" | "cpu_thermal" => "CPU"
+        "nvme" => "NVMe drive"
+        "drivetemp" => "Disk"
+        "amdgpu" | "nouveau" | "radeon" | "i915" | "xe" => "GPU"
+        "acpitz" => "ACPI"
+        "thinkpad" => "ThinkPad"
+        _ => {
+            if chip.starts_with("iwlwifi") || chip.starts_with("ath") || chip.starts_with("mt7") { return "Wi-Fi" }
+            if chip.starts_with("pch_") { return "Chipset" }
+            chip.clone()
+        }
+    }
+}
+
+/// A sensor's name from its chip and its own label. Unlabelled ones are numbered from the second on.
+pub fn sensor_label(chip: str, label: Option<str>, index: u64) -> str {
+    let out = chip_label(chip)
+    if label is .Some(own) { if own != out { out.push(", $own") } } else if index > 1 { out.push(" $index") }
+    out
+}
+
+/// Thousandths of a degree. Absent sensors read as zero or below, so those are dropped.
+pub fn parse_millidegrees(text: str) -> Option<f64> {
+    let n = (try std.num.parse_i64(text.trim())).ok()?
+    if n <= 0 || n > 200_000 { return .None }
+    .Some(n.to_f64() / 1000.0)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Charge { Charging, Discharging, Full, Idle }
+
+pub struct Battery {
+    pub name: str
+    pub percent: f64
+    pub charge: Charge
+    /// Power in or out, in watts.
+    pub watts: Option<f64>
+    /// Until empty when discharging, until full when charging.
+    pub seconds: Option<u64>
+    /// Full charge now as a share of what it was designed for.
+    pub health: Option<f64>
+    pub cycles: Option<u64>
+}
+
+/// What sysfs says about one battery. Either the energy set (µWh and µW) or the charge set (µAh and
+/// µA) is filled in, depending on the firmware.
+pub struct BatteryRaw {
+    pub capacity: Option<u64> = .None
+    pub now: Option<u64> = .None
+    pub full: Option<u64> = .None
+    pub design: Option<u64> = .None
+    /// How fast `now` changes, in the matching unit per hour.
+    pub flow: Option<u64> = .None
+    /// Microvolts, when the figures above are in charge rather than energy.
+    pub volts: Option<u64> = .None
+    pub in_charge: bool = false
+    pub cycles: Option<u64> = .None
+}
+
+pub fn battery(move name: str, status: str, r: BatteryRaw) -> Option<Battery> {
+    let percent: Option<f64> = if r.capacity is .Some(c) { .Some(c.to_f64()) } else { .None }
+    if r.now is .Some(now) && r.full is .Some(full) && full > 0 { percent = .Some(share(now, full)) }
+    let charge: Charge = match status { "Charging" => .Charging, "Discharging" => .Discharging, "Full" => .Full, _ => .Idle }
+    let watts: Option<f64> = .None
+    let seconds: Option<u64> = .None
+    if r.flow is .Some(flow) && flow > 0 {
+        if !r.in_charge { watts = .Some(flow.to_f64() / 1.0e6) }
+        else if r.volts is .Some(uv) { watts = .Some(flow.to_f64() / 1.0e6 * uv.to_f64() / 1.0e6) }
+        let left: Option<u64> = match charge {
+            .Discharging => r.now
+            .Charging => if r.now is .Some(now) && r.full is .Some(full) && full > now { .Some(full - now) } else { .None }
+            .Full | .Idle => .None
+        }
+        if left is .Some(x) { seconds = .Some((x.to_f64() / flow.to_f64() * 3600.0).to_u64()) }
+    }
+    let health: Option<f64> = if r.full is .Some(full) && r.design is .Some(d) && d > 0 { .Some(share(full, d)) } else { .None }
+    // Firmware that doesn't count cycles reports zero.
+    let cycles: Option<u64> = if r.cycles is .Some(n) && n > 0 { .Some(n) } else { .None }
+    .Some(Battery { name, percent: std.num.min(percent?, 100.0), charge, watts, seconds, health, cycles })
+}

@@ -11,6 +11,14 @@ priv layer Disks.Fake: Disks {
     }
 }
 
+/// Socket 700 is process 50's, 701 nobody's. Each look finds 1000 more bytes than the size of a file.
+priv layer Sockets.Fake: Sockets needs { std.sys.Fs } {
+    fn tcp() -> Vec<SocketCount> fails { CollectError } {
+        let n = number(read_text("/fake/tcp")?.trim())?
+        [SocketCount { inode: 700, rx: n, tx: n / 10 }, SocketCount { inode: 701, rx: n, tx: n }]
+    }
+}
+
 priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.write(path, std.bytes.of_str(text))?
 }
@@ -37,7 +45,7 @@ priv fn write_proc() needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 test "a refresh collects everything, and rates need a second one" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake, Sockets.Fake } {
         write_proc()?
         let c = Collector.new()
         std.sys.Clock.sleep(std.time.seconds(1))
@@ -71,7 +79,7 @@ test "a refresh collects everything, and rates need a second one" {
 }
 
 test "a reused PID starts afresh" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake, Sockets.Fake } {
         write_proc()?
         let c = Collector.new()
         std.sys.Clock.sleep(std.time.seconds(1))
@@ -84,7 +92,7 @@ test "a reused PID starts afresh" {
 }
 
 test "one broken source leaves the other collectors working" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake, Sockets.Fake } {
         write_proc()?
         put("/proc/meminfo", "garbage\n")?
         std.sys.Fs.remove("/proc/net/dev")?
@@ -102,7 +110,7 @@ test "one broken source leaves the other collectors working" {
 }
 
 test "each filesystem reports its own size or failure" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake, Sockets.Fake } {
         write_proc()?
         let c = Collector.new()
         let .Ok(disks) = c.refresh().storage else { assert false; return }
@@ -110,5 +118,91 @@ test "each filesystem reports its own size or failure" {
         assert disks[0].usage == Usage.Known(Capacity { total: 102400, used: 61440, available: 40960 })
         assert disks[1].usage == Usage.Failed(.Gone)
         assert disks[2].usage == Usage.Failed(.Denied)
+    }
+}
+
+priv fn write_machine() needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_proc()?
+    for d in ["/fake", "/proc/50/fd", "/proc/50/fdinfo", "/sys/block/sda/device", "/sys/block/dm-0", "/sys/class/drm/card0/device",
+        "/sys/class/drm/card0-DP-1", "/sys/class/hwmon/hwmon0", "/sys/class/hwmon/hwmon1", "/sys/class/power_supply/BAT0",
+        "/sys/class/power_supply/AC", "/usr/share/hwdata"] { std.sys.Fs.make_dir_all(d)? }
+    put("/fake/tcp", "5000\n")?
+    std.sys.Fs.symlink("socket:[700]", "/proc/50/fd/3")?
+    std.sys.Fs.symlink("/dev/dri/renderD128", "/proc/50/fd/4")?
+    put("/proc/50/fdinfo/4", "pos:\t0\ndrm-driver:\ti915\ndrm-pdev:\t0000:00:02.0\ndrm-client-id:\t9\ndrm-engine-render:\t1000000000 ns\ndrm-engine-video:\t0 ns\n")?
+    put("/proc/diskstats", "8 0 sda 10 0 100 5 20 0 200 5 0 500 10\n8 1 sda1 10 0 100 5 20 0 200 5 0 500 10\n253 0 dm-0 10 0 100 5 20 0 200 5 0 500 10\n")?
+    put("/sys/block/sda/device/model", "Tidy SSD  \n")?
+    put("/sys/class/drm/card0/device/vendor", "0x8086\n")?
+    put("/sys/class/drm/card0/device/device", "0x1916\n")?
+    put("/sys/class/drm/card0/gt_act_freq_mhz", "450\n")?
+    put("/sys/class/drm/card0/gt_max_freq_mhz", "1000\n")?
+    put("/usr/share/hwdata/pci.ids", "8086  Intel Corporation\n\t1916  Skylake GT2 [HD Graphics 520]\n")?
+    put("/sys/class/hwmon/hwmon0/name", "coretemp\n")?
+    put("/sys/class/hwmon/hwmon0/temp1_input", "61000\n")?
+    put("/sys/class/hwmon/hwmon0/temp1_label", "Package id 0\n")?
+    put("/sys/class/hwmon/hwmon0/temp1_crit", "100000\n")?
+    put("/sys/class/hwmon/hwmon1/name", "thinkpad\n")?
+    put("/sys/class/hwmon/hwmon1/temp1_input", "0\n")?
+    put("/sys/class/hwmon/hwmon1/fan1_input", "2900\n")?
+    put("/sys/class/power_supply/AC/type", "Mains\n")?
+    for (file, text) in [("type", "Battery"), ("status", "Discharging"), ("capacity", "49"), ("energy_now", "20000000"),
+        ("energy_full", "40000000"), ("energy_full_design", "50000000"), ("power_now", "10000000"), ("cycle_count", "0")] {
+        put("/sys/class/power_supply/BAT0/$file", text)?
+    }
+}
+
+test "hardware readings: disks, graphics, sensors and batteries" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake, Sockets.Fake } {
+        write_machine()?
+        let c = Collector.new()
+        c.cards[0].slot = "0000:00:02.0"
+        std.sys.Clock.sleep(std.time.seconds(1))
+        let first = c.refresh()
+        let .Ok(disks) = first.disks else { assert false; return }
+        // Partitions and mapped volumes would count the same bytes again.
+        assert disks.len() == 1 && disks[0].name == "sda" && disks[0].model == .Some("Tidy SSD")
+        assert disks[0].read_total == 51200 && disks[0].read_rate.is_none()
+        assert first.gpus.len() == 1 && first.gpus[0].busy.is_none()
+        assert first.gpus[0].name == "Intel HD Graphics 520"
+        assert first.gpus[0].mhz == .Some(450) && first.gpus[0].max_mhz == .Some(1000)
+        assert first.sensors.temperatures.len() == 1
+        assert first.sensors.temperatures[0].label == "CPU, Package id 0"
+        assert first.sensors.temperatures[0].critical == .Some(100.0)
+        assert first.sensors.fans.len() == 1 && first.sensors.fans[0].label == "ThinkPad" && first.sensors.fans[0].rpm == 2900
+        assert first.batteries.len() == 1
+        let b = first.batteries[0]
+        assert b.percent == 50.0 && b.watts == .Some(10.0) && b.seconds == .Some(7200)
+        assert b.health == .Some(80.0) && b.cycles.is_none()
+
+        put("/proc/diskstats", "8 0 sda 10 0 4100 5 20 0 200 5 0 1500 10\n")?
+        put("/proc/50/fdinfo/4", "drm-pdev:\t0000:00:02.0\ndrm-client-id:\t9\ndrm-engine-render:\t1500000000 ns\ndrm-engine-video:\t0 ns\n")?
+        put("/fake/tcp", "9000\n")?
+        std.sys.Clock.sleep(std.time.seconds(2))
+        let second = c.refresh()
+        let .Ok(later) = second.disks else { assert false; return }
+        assert later[0].read_rate == .Some(1024000.0) && later[0].write_rate == .Some(0.0) && later[0].busy == .Some(50.0)
+        assert second.gpus[0].busy == .Some(25.0) && second.gpus[0].source == .Programs
+        let .Ok(list) = second.processes else { assert false; return }
+        assert list.items[0].net == .Some(NetUse { rx: 2000.0, tx: 200.0 })
+        assert list.items[0].gpu == .Some(25.0)
+    }
+}
+
+test "a failed look at the connections doesn't turn into a burst afterwards" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake, Sockets.Fake } {
+        write_machine()?
+        let c = Collector.new()
+        std.sys.Clock.sleep(std.time.seconds(1))
+        let _ = c.refresh()
+        put("/fake/tcp", "broken\n")?
+        std.sys.Clock.sleep(std.time.seconds(1))
+        let failed = c.refresh()
+        assert failed.sockets.is_err()
+        let .Ok(none) = failed.processes else { assert false; return }
+        assert none.items[0].net.is_none()
+        put("/fake/tcp", "900000\n")?
+        std.sys.Clock.sleep(std.time.seconds(1))
+        let .Ok(list) = c.refresh().processes else { assert false; return }
+        assert list.items[0].net.is_none()
     }
 }

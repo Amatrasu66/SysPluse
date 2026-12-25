@@ -38,12 +38,22 @@ priv fn report(host: syspulse.core.HostInfo, s: syspulse.core.Snapshot) -> str {
             out.push("net       ${i.name} [${i.state}] rx ${i.rx_total} (${syspulse.core.rate_text(i.rx_rate)}) tx ${i.tx_total} (${syspulse.core.rate_text(i.tx_rate)})\n")
         }
     } else { out.push("net       ${reason(s.network)}\n") }
+    if s.disks is .Ok(disks) {
+        for d in disks {
+            out.push("disk io   ${d.name} ${d.model ?? ""} read ${syspulse.core.rate_text(d.read_rate)} write ${syspulse.core.rate_text(d.write_rate)} busy ${syspulse.core.percent_text(d.busy)}\n")
+        }
+    } else { out.push("disk io   ${reason(s.disks)}\n") }
+    for g in s.gpus { out.push("gpu       ${g.name} (${g.driver}) busy ${syspulse.core.percent_text(g.busy)}\n") }
+    for t in s.sensors.temperatures { out.push("sensor    ${t.label} ${syspulse.core.celsius_text(t.celsius)}\n") }
+    for f in s.sensors.fans { out.push("fan       ${f.label} ${f.rpm} rpm\n") }
+    for b in s.batteries { out.push("battery   ${b.name} ${syspulse.core.percent_text(.Some(b.percent))}\n") }
+    out.push("sockets   ${reason(s.sockets)}\n")
     if s.processes is .Ok(p) {
         out.push("processes ${p.items.len()} read, ${p.unreadable} unreadable\n")
         let order = syspulse.core.select(p.items, "", syspulse.core.SortOrder {})
         for k in 0..std.num.min(order.len(), 8) {
             let x = p.items[order[k]]
-            out.push("  ${x.pid}\t${syspulse.core.percent_text(x.cpu)}\t${x.memory}\t${x.user ?? "?"}\t${syspulse.core.state_label(x.state)}\t${x.name}\n")
+            out.push("  ${x.pid}\t${syspulse.core.percent_text(x.cpu)}\t${x.memory}\t${syspulse.core.rate_text(x.down())} down\t${syspulse.core.rate_text(x.up())} up\t${x.user ?? "?"}\t${syspulse.core.state_label(x.state)}\t${x.name}\n")
         }
     } else { out.push("processes ${reason(s.processes)}\n") }
     out.push("refresh   ${s.took_ns / 1000} us\n")
@@ -51,7 +61,7 @@ priv fn report(host: syspulse.core.HostInfo, s: syspulse.core.Snapshot) -> str {
 }
 
 pub fn main() fails { std.sys.IoError } {
-    provide { std.sys.Host, syspulse.core.StatvfsSys, syspulse.core.Disks.Live } {
+    provide { std.sys.Host, syspulse.core.StatvfsSys, syspulse.core.LinuxSys, syspulse.core.Disks.Live, syspulse.core.Sockets.Live } {
         let host = syspulse.core.read_host()
         let c = syspulse.core.Collector.new()
         let _ = c.refresh()

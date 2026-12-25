@@ -14,8 +14,14 @@ pub struct ProcessStat {
     pub rss_pages: u64
 }
 
+/// Bytes per second over TCP.
+@derive(Copy, Eq, Show)
+pub struct NetUse { pub rx: f64, pub tx: f64 }
+
 pub struct ProcessInfo {
     pub pid: u64
+    /// Boot-relative start time, to tell a process from a later one with the same PID.
+    pub started: u64
     pub name: str
     pub user: Option<str>
     pub state: u8
@@ -24,6 +30,11 @@ pub struct ProcessInfo {
     pub cpu: Option<f64>
     /// Resident set size in bytes. Shared pages count in every process that maps them.
     pub memory: u64
+    /// `.None` for other users' processes, whose open files the kernel keeps private, and the first
+    /// time a process is seen.
+    pub net: Option<NetUse> = .None
+    /// Share of its busiest graphics engine. `.None` when it has no graphics card open.
+    pub gpu: Option<f64> = .None
 }
 
 pub struct ProcessList {
@@ -103,7 +114,7 @@ pub fn parse_passwd(text: str) -> Map<u64, str> {
 }
 
 @derive(Copy, Eq, Show)
-pub enum SortKey { Pid, Name, User, Cpu, Memory, State }
+pub enum SortKey { Pid, Name, User, Cpu, Memory, State, Down, Up }
 
 @derive(Copy, Eq)
 pub struct SortOrder {
@@ -111,7 +122,13 @@ pub struct SortOrder {
     pub descending: bool = true
 }
 
+pub fn ProcessInfo.down(p: ProcessInfo) -> Option<f64> { if p.net is .Some(n) { .Some(n.rx) } else { .None } }
+pub fn ProcessInfo.up(p: ProcessInfo) -> Option<f64> { if p.net is .Some(n) { .Some(n.tx) } else { .None } }
+
 priv fn compare_text(a: str, b: str) -> Ordering { std.text.lower(a).cmp(std.text.lower(b)) }
+
+/// Figures sort with the unknown ones below zero.
+priv fn compare_figure(x: f64, y: f64) -> Ordering { if x < y { .Less } else if x > y { .Greater } else { .Equal } }
 
 priv fn compare_key(a: ProcessInfo, b: ProcessInfo, key: SortKey) -> Ordering {
     match key {
@@ -120,12 +137,9 @@ priv fn compare_key(a: ProcessInfo, b: ProcessInfo, key: SortKey) -> Ordering {
         .User => compare_text(a.user ?? "", b.user ?? "")
         .Memory => a.memory.cmp(b.memory)
         .State => a.state.cmp(b.state)
-        .Cpu => {
-            // A process without a figure yet sorts below an idle one.
-            let x = a.cpu ?? -1.0
-            let y = b.cpu ?? -1.0
-            if x < y { .Less } else if x > y { .Greater } else { .Equal }
-        }
+        .Cpu => compare_figure(a.cpu ?? -1.0, b.cpu ?? -1.0)
+        .Down => compare_figure(a.down() ?? -1.0, b.down() ?? -1.0)
+        .Up => compare_figure(a.up() ?? -1.0, b.up() ?? -1.0)
     }
 }
 

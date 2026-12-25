@@ -1,0 +1,91 @@
+/// Alerts, the settings file and the notification wire format.
+namespace syspulse.core
+
+priv fn at(second: u64, cpu: f64, battery_percent: f64, charge: Charge) -> Snapshot {
+    Snapshot {
+        seq: second, at_ns: second * 1_000_000_000, took_ns: 0
+        cpu: .Ok(CpuMetrics { percent: .Some(cpu), cores: [], mhz: .None })
+        memory: .Err(.Io), network: .Err(.Io), storage: .Err(.Io), processes: .Err(.Io), system: .Err(.Io), disks: .Err(.Io)
+        gpus: [], sensors: Sensors { temperatures: [], fans: [] }, sockets: .Ok(())
+        batteries: [Battery { name: "BAT0", percent: battery_percent, charge, watts: .None, seconds: .Some(1500), health: .None, cycles: .None }]
+    }
+}
+
+test "a busy CPU has to stay busy, and tells once until it has calmed down" {
+    let w = AlertWatch {}
+    let rules = AlertRules {}
+    assert w.check(rules, at(0, 99.0, 80.0, .Discharging)).is_empty()
+    assert w.check(rules, at(20, 20.0, 80.0, .Discharging)).is_empty()
+    assert w.check(rules, at(21, 99.0, 80.0, .Discharging)).is_empty()
+    assert w.check(rules, at(50, 99.0, 80.0, .Discharging)).is_empty()
+    let fired = w.check(rules, at(51, 99.0, 80.0, .Discharging))
+    assert fired.len() == 1 && fired[0].title == "The CPU is very busy"
+    assert w.check(rules, at(90, 99.0, 80.0, .Discharging)).is_empty()
+    // 93% is under the limit but inside the margin, so it's the same episode.
+    assert w.check(rules, at(91, 93.0, 80.0, .Discharging)).is_empty()
+    assert w.check(rules, at(130, 99.0, 80.0, .Discharging)).is_empty()
+    assert w.check(rules, at(131, 10.0, 80.0, .Discharging)).is_empty()
+    assert w.check(rules, at(132, 99.0, 80.0, .Discharging)).is_empty()
+    assert w.check(rules, at(162, 99.0, 80.0, .Discharging)).len() == 1
+}
+
+test "a low battery only matters while it drains" {
+    let w = AlertWatch {}
+    let rules = AlertRules {}
+    assert w.check(rules, at(1, 1.0, 9.0, .Charging)).is_empty()
+    let fired = w.check(rules, at(2, 1.0, 9.0, .Discharging))
+    assert fired.len() == 1 && fired[0].title == "Battery at 9.0%" && fired[0].critical
+    assert fired[0].body == "About 25 min left at this rate."
+    assert w.check(rules, at(3, 1.0, 8.0, .Discharging)).is_empty()
+    assert w.check(rules, at(4, 1.0, 8.0, .Charging)).is_empty()
+    assert w.check(rules, at(5, 1.0, 8.0, .Discharging)).len() == 1
+    rules.rules[AlertKind.Battery.index()].on = false
+    let quiet = AlertWatch {}
+    assert quiet.check(rules, at(6, 1.0, 8.0, .Discharging)).is_empty()
+}
+
+test "settings survive a round trip, and nonsense keeps the defaults" {
+    let s = Settings { interval_s: 5, sort: .Down, descending: false, interface: .Some("wlan0") }
+    s.alerts.notify = false
+    s.alerts.rules[3] = AlertRule { on: false, limit: 75 }
+    assert parse_settings(settings_text(s)) == s
+    assert parse_settings(settings_text(Settings {})) == Settings {}
+    assert parse_settings("") == Settings {}
+    let bad = "interval = 0\nsort = cpu sideways\nsort\n= 3\nalert.cpu = on 9000\nalert.memory = maybe 60\nnotifications = 1\nfuture = yes\n\u{0}\n"
+    assert parse_settings(bad) == Settings {}
+}
+
+test "settings live where the desktop says" {
+    assert settings_path(.Some("/cfg"), .Some("/home/ada")) == .Some("/cfg/syspulse/settings")
+    assert settings_path(.Some("relative"), .Some("/home/ada")) == .Some("/home/ada/.config/syspulse/settings")
+    assert settings_path(.None, .None).is_none()
+    provide { std.sys.MemFs } {
+        assert load_settings(.Some("/home/ada/.config/syspulse/settings")) == Settings {}
+        save_settings("/home/ada/.config/syspulse/settings", Settings { interval_s: 1 })?
+        assert load_settings(.Some("/home/ada/.config/syspulse/settings")).interval_s == 1
+    }
+}
+
+test "bus addresses" {
+    assert parse_bus_address("unix:path=/run/user/1000/bus") == .Some("/run/user/1000/bus")
+    assert parse_bus_address("tcp:host=x;unix:abstract=/tmp/dbus-1,guid=9") == .Some("\0/tmp/dbus-1")
+    assert parse_bus_address("").is_none()
+}
+
+test "notifications are well-formed and answers are matched to their call" {
+    let m = notify_message(Notice { title: "Hot", body: "a < b", critical: true })
+    assert u32_at(m, 8) == 2
+    let fields = u32_at(m, 12).to_u64()
+    assert m.len() == 16 + (fields + 7) / 8 * 8 + u32_at(m, 4).to_u64()
+    assert std.text.from_utf8_lossy(m).contains("a &lt; b")
+
+    // A reply to serial 2: header field 5, type u.
+    let answer = std.bytes.Bytes.new()
+    for b in [108u8, 2, 1, 1, 0, 0, 0, 0, 9, 0, 0, 0, 8, 0, 0, 0, 5, 1, 117, 0, 2, 0, 0, 0] { answer.push_byte(b) }
+    let refusal = std.bytes.Bytes.new()
+    for b in [108u8, 3, 1, 1, 0, 0, 0, 0, 9, 0, 0, 0, 8, 0, 0, 0, 5, 1, 117, 0, 2, 0, 0, 0] { refusal.push_byte(b) }
+    assert find_answer(answer, 2) == .Some(true)
+    assert find_answer(answer, 3).is_none()
+    assert find_answer(answer.view_of()[..20], 2).is_none()
+    assert find_answer(refusal, 2) == .Some(false)
+}

@@ -1,0 +1,52 @@
+/// Ending a process.
+namespace syspulse.core
+
+@derive(Copy, Eq, Show)
+pub enum Signal {
+    /// SIGTERM: a request, so the program can save and tidy up.
+    End
+    /// SIGKILL: immediate, and the program can't refuse.
+    Kill
+}
+
+@derive(Copy, Eq, Show)
+pub enum SignalError {
+    /// It has exited, or its PID belongs to another process by now.
+    Gone
+    Denied
+    /// PID 1 runs the system.
+    Protected
+    Failed
+}
+
+pub fn SignalError.label(e: SignalError) -> str {
+    match e {
+        .Gone => "It has already ended"
+        .Denied => "You don't have permission to end it"
+        .Protected => "Ending it would stop the whole system"
+        .Failed => "The kernel refused the request"
+    }
+}
+
+pub shareable service Signals {
+    fn send(pid: u64, started: u64, signal: Signal) fails { SignalError };
+}
+
+priv fn refusal(code: i32) -> SignalError {
+    match code { 1 => .Denied, 3 => .Gone, _ => .Failed }
+}
+
+pub layer Signals.Live: Signals needs { LinuxSys, std.sys.Fs } {
+    /// A pidfd holds on to one process. Checking its start time after opening means the signal can't
+    /// reach a newcomer that was given the same PID.
+    fn send(pid: u64, started: u64, signal: Signal) fails { SignalError } {
+        if pid <= 1 { fail SignalError.Protected }
+        let fd = LinuxSys.pidfd_open(pid.to_i32(), 0) catch { std.os.Errno { code } => fail refusal(code) }
+        defer hang_up(fd)
+        let bytes = std.sys.Fs.read("/proc/$pid/stat") catch { _ => fail SignalError.Gone }
+        let stat = parse_process_stat(std.text.from_utf8_lossy(bytes)) catch { _ => fail SignalError.Failed }
+        if stat.started != started { fail SignalError.Gone }
+        let number = match signal { .End => 15, .Kill => 9 }
+        let _ = LinuxSys.pidfd_send_signal(fd, number, .None, 0) catch { std.os.Errno { code } => fail refusal(code) }
+    }
+}
