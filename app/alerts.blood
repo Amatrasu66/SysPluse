@@ -1,0 +1,79 @@
+namespace syspulse.app
+
+priv fn rule_label(k: syspulse.core.AlertKind) -> (str, str) {
+    match k {
+        .Cpu => ("CPU use", "at or above, for 30 seconds")
+        .Memory => ("Memory use", "at or above")
+        .Storage => ("Any filesystem", "at or above")
+        .Temperature => ("Hottest sensor", "at or above, for 10 seconds")
+        .Battery => ("Battery", "at or below, on battery power")
+    }
+}
+
+/// One small button of the limit stepper, dimmed at the end of the range.
+priv fn step(mut v: ui.View<Msg>, key: str, sign: str, live: bool, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(panel()), hover_bg: .Some(raised()), border_w: 1.0, border: .Some(if live { outline() } else { ruling() }), radius: 6.0
+        color: .Some(if live { text() } else { outline() }), font: ui.Font.aligned(BODY_PT, FACE, .Center)
+    })
+    v.button_box(key, sign, .Fixed(36.0), .Fixed(36.0), st, move msg)
+}
+
+priv fn rule_row(mut v: ui.View<Msg>, k: syspulse.core.AlertKind, r: syspulse.core.AlertRule, look: Look) {
+    let (name, when) = rule_label(k)
+    let (low, high) = k.bounds()
+    v.row(name, ui.Box { gap: 16.0, min_h: 56.0, align: .Center }) { mut v =>
+        v.col("what", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            v.text("name", name, if r.on { look.body } else { look.dim })
+            v.text_box("when", when, .Fill, .Hug, look.small)
+        }
+        v.row("limit", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+            let down = if r.limit > low { r.limit - 5 } else { low }
+            let up = if r.limit < high { r.limit + 5 } else { high }
+            step(mut v, "less", "−", r.limit > low, .SetRule { kind: k, rule: syspulse.core.AlertRule { limit: down, on: r.on } })
+            let value = if k == .Temperature { "${r.limit} °C" } else { "${r.limit}%" }
+            let st = v.style(ui.Style { font: ui.Font.aligned(BODY_PT, FACE, .Center), color: .Some(if r.on { text() } else { secondary() }) })
+            v.text_box("value", value, .Fixed(64.0), .Hug, st)
+            step(mut v, "more", "+", r.limit < high, .SetRule { kind: k, rule: syspulse.core.AlertRule { limit: up, on: r.on } })
+        }
+        v.row("switch", ui.Box { w: .Fixed(64.0), justify: .End }) { mut v =>
+            choice(mut v, "on", if r.on { "On" } else { "Off" }, r.on, .SetRule { kind: k, rule: syspulse.core.AlertRule { limit: r.limit, on: !r.on } })
+        }
+    }
+}
+
+priv fn delivery(s: State) -> str {
+    if s.notified is .Some(r) {
+        return match r { .Ok(_) => "The last notification was delivered.", .Err(e) => "The last notification wasn't delivered. ${e.label()}." }
+    }
+    if s.rules.notify { "Alerts are sent to your desktop's notification service as well as listed here." } else { "Alerts are only listed here." }
+}
+
+pub fn alerts_page(mut v: ui.View<Msg>, s: State, w: f32, look: Look) {
+    section(mut v, "rules", w, "Tell me about", look) { mut v =>
+        v.col("rows", ui.Box { w: .Fixed(std.num.min(w, 640.0)) }) { mut v =>
+            for k in syspulse.core.ALERT_KINDS { rule_row(mut v, k, s.rules.rules[k.index()], look) }
+        }
+    }
+    section(mut v, "desktop", w, "Desktop notifications", look) { mut v =>
+        v.row("send", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            choice(mut v, "on", if s.rules.notify { "On" } else { "Off" }, s.rules.notify, .SetNotify { on: !s.rules.notify })
+            choice(mut v, "test", "Send a test", false, .TestNotice)
+        }
+        v.text_box("how", delivery(s), .Fill, .Hug, look.dim)
+    }
+    section(mut v, "log", w, "Since SysPulse started", look) { mut v =>
+        if s.log.is_empty() { v.text("none", "No alerts", look.dim) }
+        for i in 0..s.log.len() {
+            let entry = s.log[i]
+            v.row_ix(i, ui.Box { gap: 16.0, min_h: 48.0 }) { mut v =>
+                let age = if s.now_ns > entry.at_ns { (s.now_ns - entry.at_ns) / 1_000_000_000 } else { 0 }
+                v.text_box("when", ago(age), .Fixed(96.0), .Hug, look.dim)
+                v.col("what", ui.Box { gap: 2.0 }) { mut v =>
+                    v.text_box("title", entry.notice.title, .Fill, .Hug, look.body)
+                    v.text_box("body", entry.notice.body, .Fill, .Hug, look.small)
+                }
+            }
+        }
+    }
+}

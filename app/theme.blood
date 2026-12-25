@@ -119,10 +119,18 @@ pub fn level_tag(mut v: ui.View<Msg>, l: Level, look: Look) {
     }
 }
 
-/// The recessed strip traces are drawn on, rounded as one piece however many lanes it holds.
+/// The recessed strip traces are drawn on, rounded as one piece however many lanes it holds. The
+/// pointer reads every lane at once, since they share a clock.
 pub fn strip_well(mut v: ui.View<Msg>, w: f32, body: |mut ui.View<Msg>| -> ()) {
     let st = v.style(ui.Style { bg: .Some(well()), radius: 4.0, clip_children: true })
     v.col("strips", ui.Box { w: .Fixed(w), style: st }) { mut v => body(mut v) }
+    v.on_input { move e =>
+        match e.kind {
+            .Move => .Send(.Point { along: (e.x / (w - PEN_W)).clamp(0.0, 1.0).to_f64() })
+            .Leave => .Send(.Unpoint)
+            _ => .Pass
+        }
+    }
 }
 
 /// A usage bar. `percent` of `.None` draws the empty track.

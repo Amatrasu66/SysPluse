@@ -44,11 +44,11 @@ priv fn recorder(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, at
         }
         let edge = v.style(ui.Style { bg: .Some(panel()) })
         strip_well(mut v, at.strip) { mut v =>
-            percent_strip(mut v, "cpu", s, s.cpu, ui.Size { w: at.strip, h: cpu_h }, true)
+            level_strip(mut v, "cpu", s, s.cpu, .Percent, ui.Size { w: at.strip, h: cpu_h }, true)
             v.rect("edge1", ui.Box { h: .Fixed(LANE_GAP), style: edge })
-            percent_strip(mut v, "memory", s, s.memory, ui.Size { w: at.strip, h: MEMORY_H }, false)
+            level_strip(mut v, "memory", s, s.memory, .Percent, ui.Size { w: at.strip, h: MEMORY_H }, false)
             v.rect("edge2", ui.Box { h: .Fixed(LANE_GAP), style: edge })
-            traffic_strip(mut v, "network", s, s.shown_traffic(), ui.Size { w: at.strip, h: NETWORK_H }, false)
+            flow_strip(mut v, "network", s, s.shown_traffic(), "Down", "Up", ui.Size { w: at.strip, h: NETWORK_H }, false)
         }
         v.col("figures", ui.Box { w: .Fixed(at.figure), gap: LANE_GAP }) { mut v =>
             figure_cell(mut v, "cpu", cpu_h, cpu, look)

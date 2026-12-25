@@ -1,26 +1,32 @@
 namespace syspulse.app
 
-priv fn direction(mut v: ui.View<Msg>, label: str, rate: Option<f64>, total: str, look: Look) {
-    v.col(label, ui.Box { h: .Fill, gap: 4.0, justify: .Center }) { mut v =>
-        v.text("label", label, look.dim)
-        v.text("rate", syspulse.core.rate_text(rate), look.rate)
-        v.text_box("total", total, .Fill, .Hug, look.small)
+/// The programs moving the most data over TCP.
+priv fn by_program(mut v: ui.View<Msg>, snap: syspulse.core.Snapshot, w: f32, look: Look) {
+    let list = match snap.processes {
+        .Ok(l) => l
+        .Err(e) => { problem(mut v, "The process list couldn't be read from /proc.", e, look); return }
     }
+    if snap.sockets is .Err(e) { problem(mut v, "The kernel didn't answer a request for its TCP connections.", e, look); return }
+    let rows: Vec<(str, str, str)> = []
+    let order = syspulse.core.select(list.items, "", syspulse.core.SortOrder { key: .Down, descending: true })
+    order.sort_by { a, b => busier(list.items[a], list.items[b]) }
+    for i in order {
+        let p = list.items[i]
+        let .Some(n) = p.net else { continue }
+        if rows.len() == 6 || n.rx + n.tx < 1.0 { break }
+        rows.push((p.name.clone(), syspulse.core.rate_text(.Some(n.rx)), syspulse.core.rate_text(.Some(n.tx))))
+    }
+    if rows.is_empty() { v.text("quiet", "No program is moving data right now", look.dim) } else {
+        program_rows(mut v, rows, ("Download", "Upload"), w, look)
+    }
+    v.text_box("scope", "Counts TCP only, because Linux doesn't tell ordinary users about UDP, which some video and web traffic uses. Programs of other users aren't included.", .Fill, .Hug, look.small)
 }
 
-priv fn picker(mut v: ui.View<Msg>, interfaces: Vec<syspulse.core.InterfaceMetrics>, shown: str, w: f32) {
-    // Names are at most 15 bytes, so a button is at most about 170 pt.
-    let per_row = std.num.max((w / 178.0).to_u64(), 1)
-    v.col("pick", ui.Box { gap: 8.0 }) { mut v =>
-        for r in 0..rows_of(interfaces.len(), per_row) {
-            v.row_ix(r, ui.Box { gap: 8.0 }) { mut v =>
-                for k in r * per_row..std.num.min((r + 1) * per_row, interfaces.len()) {
-                    let name = interfaces[k].name
-                    choice(mut v, name, name, name == shown, .Pick { name: name.clone() })
-                }
-            }
-        }
-    }
+/// Orders by both directions together, largest first.
+priv fn busier(a: syspulse.core.ProcessInfo, b: syspulse.core.ProcessInfo) -> Ordering {
+    let x = (a.down() ?? -1.0) + (a.up() ?? 0.0)
+    let y = (b.down() ?? -1.0) + (b.up() ?? 0.0)
+    if x > y { .Less } else if x < y { .Greater } else { a.pid.cmp(b.pid) }
 }
 
 pub fn network_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, extra: f32, look: Look) {
@@ -32,32 +38,14 @@ pub fn network_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot,
         v.text("none", "There are no network interfaces besides loopback", look.dim)
         return
     }
-    picker(mut v, net.interfaces, shown.name, w)
-    let traffic = s.shown_traffic()
-    let top = syspulse.core.rate_text(.Some(traffic.axis_top()))
-    let axis: f32 = 80.0
-    let figure = Columns.new(w).figure
-    let strip_w = w - axis - figure - 2.0 * COLUMN_GAP
-    let height = 344.0 + extra
-    v.col("panel", ui.Box { gap: 4.0 }) { mut v =>
-        v.row("plot", ui.Box { gap: COLUMN_GAP, h: .Fixed(height) }) { mut v =>
-            v.col("axis", ui.Box { w: .Fixed(axis), h: .Fill, justify: .SpaceBetween }) { mut v =>
-                v.text_box("down", top, .Fill, .Hug, look.small_right)
-                v.text_box("zero", "0", .Fill, .Hug, look.small_right)
-                v.text_box("up", top, .Fill, .Hug, look.small_right)
-            }
-            strip_well(mut v, strip_w) { mut v =>
-                traffic_strip(mut v, "trace", s, traffic, ui.Size { w: strip_w, h: height }, true)
-            }
-            v.col("figures", ui.Box { w: .Fixed(figure), h: .Fill }) { mut v =>
-                direction(mut v, "Down", shown.rx_rate, "${syspulse.core.bytes_text(shown.rx_total)} received", look)
-                direction(mut v, "Up", shown.tx_rate, "${syspulse.core.bytes_text(shown.tx_total)} sent", look)
-            }
-        }
-        v.row("clock", ui.Box { pad: ui.Insets { left: axis + COLUMN_GAP, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            time_axis(mut v, s, strip_w, look)
-        }
-    }
+    let names: Vec<(str, str)> = []
+    for i in net.interfaces { names.push((i.name.clone(), i.name.clone())) }
+    // Names are at most 15 bytes, so a button is at most about 170 pt.
+    picker(mut v, names, shown.name, w, 170.0) { name => .Pick { name: name.clone() } }
+    let up = Side { label: "Down", rate: shown.rx_rate, total: "${syspulse.core.bytes_text(shown.rx_total)} received" }
+    let down = Side { label: "Up", rate: shown.tx_rate, total: "${syspulse.core.bytes_text(shown.tx_total)} sent" }
+    flow_panel(mut v, s, s.shown_traffic(), up, down, w, 240.0 + extra, look)
+    section(mut v, "programs", w, "By program", look) { mut v => by_program(mut v, snap, w, look) }
     v.col("facts", ui.Box {}) { mut v =>
         fact(mut v, "state", "Link state", shown.state, look)
         fact(mut v, "route", "Default route", if net.primary is .Some(n) { if n == shown.name { "Through ${shown.name}" } else { "Through $n, not ${shown.name}" } } else { "None found" }, look)

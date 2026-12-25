@@ -63,7 +63,7 @@ pub fn memory_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, 
         .Ok(m) => m
         .Err(e) => { problem(mut v, "Memory figures couldn't be read from /proc/meminfo.", e, look); return }
     }
-    percent_panel(mut v, s, s.memory, memory_reading(snap), w, 352.0 + extra, look)
+    level_panel(mut v, s, s.memory, .Percent, memory_reading(snap), w, 352.0 + extra, look)
     let gap = 48.0
     let half = if w < 640.0 { w } else { ((w - gap) / 2.0).floor() }
     if half == w {

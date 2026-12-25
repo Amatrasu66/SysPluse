@@ -1,25 +1,25 @@
 /// What the window knows and how messages change it. Nothing here touches the host.
 namespace syspulse.app
 
-pub const VERSION: str = "0.2.0"
+pub const VERSION: str = "0.3.0"
 pub const BLOOD_VERSION: str = "0.0.23"
 
-/// The refresh intervals offered in Settings, in seconds.
-pub const INTERVALS: [u64; 3] = [1, 2, 5]
-
 @derive(Copy, Eq, Show)
-pub enum Page { Overview, Cpu, Memory, Processes, Storage, Network, Settings }
+pub enum Page { Overview, Cpu, Memory, Gpu, Processes, Storage, Network, Sensors, Alerts, Settings }
 
-pub const PAGES: [Page; 7] = [.Overview, .Cpu, .Memory, .Processes, .Storage, .Network, .Settings]
+pub const PAGES: [Page; 10] = [.Overview, .Cpu, .Memory, .Gpu, .Processes, .Storage, .Network, .Sensors, .Alerts, .Settings]
 
 pub fn Page.title(p: Page) -> str {
     match p {
         .Overview => "Overview"
         .Cpu => "CPU"
         .Memory => "Memory"
+        .Gpu => "GPU"
         .Processes => "Processes"
         .Storage => "Storage"
         .Network => "Network"
+        .Sensors => "Sensors"
+        .Alerts => "Alerts"
         .Settings => "Settings"
     }
 }
@@ -37,14 +37,50 @@ pub enum Msg {
     /// Go to the process search box; `main` moves the focus.
     Find
     Pick { name: str }
+    PickGpu { slot: str }
+    /// The pointer is over a strip, this far along it from 0 to 1.
+    Point { along: f64 }
+    Unpoint
+    Select { pid: u64, started: u64, name: str }
+    Deselect
+    /// Ask before sending a signal to the selected process.
+    Ask { signal: syspulse.core.Signal }
+    /// Send it; `main` does.
+    Confirm
+    SetRule { kind: syspulse.core.AlertKind, rule: syspulse.core.AlertRule }
+    SetNotify { on: bool }
+    TestNotice
 }
 
-/// One interface's rates, aligned with the newest end of `State.times`.
-pub struct NetHistory {
+/// The process the user chose on the Processes page.
+pub struct Target {
+    pub pid: u64
+    pub started: u64
     pub name: str
-    pub rx: syspulse.core.History
-    pub tx: syspulse.core.History
+    /// The signal waiting for a yes.
+    pub asking: Option<syspulse.core.Signal> = .None
+    /// What became of the last one sent.
+    pub sent: Option<Result<syspulse.core.Signal, syspulse.core.SignalError>> = .None
 }
+
+/// An alert that went off, and when on the monotonic clock.
+pub struct Logged { pub at_ns: u64, pub notice: syspulse.core.Notice }
+
+const LOG_CAP: u64 = 20
+
+/// Two opposite rates, such as received and sent, aligned with the newest end of `State.times`.
+pub struct Flow {
+    pub name: str
+    pub into: syspulse.core.History
+    pub out: syspulse.core.History
+}
+
+priv fn Flow.new(name: str) -> Flow { Flow { name: name.clone(), into: syspulse.core.History.new(), out: syspulse.core.History.new() } }
+
+priv fn Flow.push(mut f: Flow, into: Option<f64>, out: Option<f64>) { f.into.push(into); f.out.push(out) }
+
+/// How busy one graphics card has been.
+pub struct GpuHistory { pub slot: str, pub busy: syspulse.core.History }
 
 pub struct State {
     pub host: syspulse.core.HostInfo
@@ -55,7 +91,12 @@ pub struct State {
     pub times: syspulse.core.History
     pub cpu: syspulse.core.History
     pub memory: syspulse.core.History
-    pub nets: Vec<NetHistory> = []
+    pub nets: Vec<Flow> = []
+    /// All disks together.
+    pub disks: Flow
+    pub gpus: Vec<GpuHistory> = []
+    /// The hottest sensor.
+    pub heat: syspulse.core.History
     pub page: Page = .Overview
     pub order: syspulse.core.SortOrder = syspulse.core.SortOrder {}
     pub query: str = ""
@@ -65,6 +106,21 @@ pub struct State {
     pub asked: bool = false
     /// The interface chosen on the Network page; `.None` follows the default route.
     pub picked: Option<str> = .None
+    pub picked_gpu: Option<str> = .None
+    /// How far along the strips the pointer is.
+    pub pointer: Option<f64> = .None
+    pub target: Option<Target> = .None
+    pub rules: syspulse.core.AlertRules = syspulse.core.AlertRules {}
+    pub watch: syspulse.core.AlertWatch
+    /// Newest first.
+    pub log: Vec<Logged> = []
+    /// Notifications the worker hasn't been given yet.
+    pub outbox: Vec<syspulse.core.Notice> = []
+    /// How the last notification went.
+    pub notified: Option<Result<(), syspulse.core.NotifyError>> = .None
+    /// Where settings are kept, and why they couldn't be the last time.
+    pub settings_path: Option<str> = .None
+    pub save_failed: bool = false
 }
 
 pub fn State.new(move host: syspulse.core.HostInfo) -> State {
@@ -73,6 +129,25 @@ pub fn State.new(move host: syspulse.core.HostInfo) -> State {
         times: syspulse.core.History.new()
         cpu: syspulse.core.History.new()
         memory: syspulse.core.History.new()
+        disks: Flow.new("disks")
+        heat: syspulse.core.History.new()
+        watch: syspulse.core.AlertWatch.new()
+    }
+}
+
+/// Puts remembered choices in place.
+pub fn State.restore(mut s: State, move from: syspulse.core.Settings) {
+    s.interval_s = from.interval_s
+    s.order = syspulse.core.SortOrder { key: from.sort, descending: from.descending }
+    s.picked = from.interface.clone()
+    s.rules = from.alerts.clone()
+}
+
+/// The choices worth remembering.
+pub fn State.settings(s: State) -> syspulse.core.Settings {
+    syspulse.core.Settings {
+        interval_s: s.interval_s, sort: s.order.key, descending: s.order.descending
+        interface: s.picked.clone(), alerts: s.rules.clone()
     }
 }
 
@@ -96,7 +171,22 @@ priv fn State.break_histories(mut s: State) {
     s.times.push(.None)
     s.cpu.push(.None)
     s.memory.push(.None)
-    for n in mut s.nets { n.rx.push(.None); n.tx.push(.None) }
+    s.heat.push(.None)
+    s.disks.push(.None, .None)
+    for n in mut s.nets { n.push(.None, .None) }
+    for g in mut s.gpus { g.busy.push(.None) }
+}
+
+/// The disks' rates added up. `.None` while no disk has one.
+priv fn disk_totals(snap: syspulse.core.Snapshot) -> (Option<f64>, Option<f64>) {
+    let .Ok(disks) = snap.disks else { return (.None, .None) }
+    let read = 0.0
+    let written = 0.0
+    let any = false
+    for d in disks {
+        if d.read_rate is .Some(r) && d.write_rate is .Some(w) { read += r; written += w; any = true }
+    }
+    if any { (.Some(read), .Some(written)) } else { (.None, .None) }
 }
 
 pub fn State.receive(mut s: State, move snap: syspulse.core.Snapshot) {
@@ -105,19 +195,58 @@ pub fn State.receive(mut s: State, move snap: syspulse.core.Snapshot) {
     let used: Option<f64> = match snap.memory { .Ok(m) => .Some(syspulse.core.share(m.used, m.total)), .Err(_) => .None }
     s.memory.push(used)
     if snap.network is .Ok(net) {
-        let kept: Vec<NetHistory> = []
+        let kept: Vec<Flow> = []
         for i in net.interfaces {
-            let entry = NetHistory { name: i.name.clone(), rx: syspulse.core.History.new(), tx: syspulse.core.History.new() }
+            let entry = Flow.new(i.name)
             for old in s.nets { if old.name == i.name { entry = old.clone() } }
-            entry.rx.push(i.rx_rate)
-            entry.tx.push(i.tx_rate)
+            entry.push(i.rx_rate, i.tx_rate)
             kept.push(move entry)
         }
         s.nets = move kept
     } else {
-        for n in mut s.nets { n.rx.push(.None); n.tx.push(.None) }
+        for n in mut s.nets { n.push(.None, .None) }
     }
+    let (read, written) = disk_totals(snap)
+    s.disks.push(read, written)
+    s.heat.push(if snap.sensors.hottest() is .Some(t) { .Some(t.celsius) } else { .None })
+    let cards: Vec<GpuHistory> = []
+    for g in snap.gpus {
+        let entry = GpuHistory { slot: g.slot.clone(), busy: syspulse.core.History.new() }
+        for old in s.gpus { if old.slot == g.slot { entry = old.clone() } }
+        entry.busy.push(g.busy)
+        cards.push(move entry)
+    }
+    s.gpus = move cards
+    for n in s.watch.check(s.rules, snap) { s.announce(n, snap.at_ns) }
     s.latest = .Some(move snap)
+}
+
+priv fn State.announce(mut s: State, n: syspulse.core.Notice, at_ns: u64) {
+    let log: Vec<Logged> = [Logged { at_ns, notice: n.clone() }]
+    for old in s.log { if log.len() < LOG_CAP { log.push(old.clone()) } }
+    s.log = move log
+    if s.rules.notify { s.outbox.push(n.clone()) }
+}
+
+/// The graphics card being shown: the pick while it exists, then the first.
+pub fn State.gpu(s: State) -> Option<syspulse.core.Gpu> {
+    let .Some(snap) = s.latest else { return .None }
+    for g in snap.gpus { if s.picked_gpu is .Some(slot) && slot == g.slot { return .Some(g.clone()) } }
+    snap.gpus.get_cloned(0)
+}
+
+pub fn State.gpu_history(s: State, slot: str) -> syspulse.core.History {
+    for g in s.gpus { if g.slot == slot { return g.busy.clone() } }
+    syspulse.core.History.new()
+}
+
+/// Whether the selected process is still in the latest list.
+pub fn State.target_alive(s: State) -> bool {
+    let .Some(t) = s.target else { return false }
+    let .Some(snap) = s.latest else { return false }
+    let .Ok(list) = snap.processes else { return true }
+    for p in list.items { if p.pid == t.pid && p.started == t.started && p.state != 'Z' { return true } }
+    false
 }
 
 /// The interface the network figures are about: the user's pick while it exists, then the default
@@ -137,21 +266,25 @@ pub fn State.interface(s: State) -> Option<syspulse.core.InterfaceMetrics> {
 }
 
 /// The shown interface's rates, empty while there is none.
-pub fn State.shown_traffic(s: State) -> NetHistory {
+pub fn State.shown_traffic(s: State) -> Flow {
     let name = if s.interface() is .Some(i) { i.name } else { "" }
     for n in s.nets { if n.name == name { return n.clone() } }
-    NetHistory { name, rx: syspulse.core.History.new(), tx: syspulse.core.History.new() }
+    Flow.new(name)
 }
 
-/// Everything but talking to the worker, which `main` does for `.Tick` and `.Drain`.
+/// Everything but talking to the worker, which `main` does for `.Tick` and `.Drain`,
+/// and sending signals, which it does for `.Confirm`.
 pub fn update(mut s: State, move msg: Msg) {
     match move msg {
-        .Tick | .Drain => {}
+        .Tick | .Drain | .Confirm => {}
         .Find => s.page = .Processes
-        .Show { page } => s.page = page
+        .Show { page } => {
+            s.page = page
+            s.pointer = .None
+        }
         .Sort { key } => {
             // Text and PIDs read best ascending, figures largest first.
-            let largest_first = key == .Cpu || key == .Memory
+            let largest_first = key == .Cpu || key == .Memory || key == .Down || key == .Up
             let descending = if s.order.key == key { !s.order.descending } else { largest_first }
             s.order = syspulse.core.SortOrder { key, descending }
         }
@@ -162,5 +295,17 @@ pub fn update(mut s: State, move msg: Msg) {
             if s.paused { s.break_histories() }
         }
         .Pick { name } => s.picked = .Some(name)
+        .PickGpu { slot } => s.picked_gpu = .Some(slot)
+        .Point { along } => s.pointer = .Some(along)
+        .Unpoint => s.pointer = .None
+        .Select { pid, started, name } => s.target = .Some(Target { pid, started, name })
+        .Deselect => s.target = .None
+        .Ask { signal } => if s.target is .Some(t) { s.target = .Some(Target { asking: .Some(signal), sent: .None, ..t.clone() }) }
+        .SetRule { kind, rule } => s.rules.rules[kind.index()] = rule
+        .SetNotify { on } => {
+            s.rules.notify = on
+            s.notified = .None
+        }
+        .TestNotice => s.outbox.push(syspulse.core.Notice { title: "SysPulse test", body: "Alerts will look like this.", critical: false })
     }
 }

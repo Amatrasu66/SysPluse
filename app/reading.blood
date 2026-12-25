@@ -52,9 +52,33 @@ pub fn storage_reading(snap: syspulse.core.Snapshot) -> Reading {
     r
 }
 
+/// Limits come from the sensor itself when it has one.
+pub fn heat_level(t: syspulse.core.Temperature) -> Level {
+    let critical = t.critical ?? 95.0
+    if t.celsius >= critical { .Critical } else if t.celsius >= critical - 10.0 { .High } else { .Normal }
+}
+
+pub fn heat_reading(snap: syspulse.core.Snapshot) -> Reading {
+    let .Some(t) = snap.sensors.hottest() else { return Reading { context: "No temperature sensors" } }
+    Reading { value: syspulse.core.celsius_text(t.celsius), context: t.label, percent: .Some(t.celsius), level: heat_level(t) }
+}
+
+pub fn gpu_reading(g: syspulse.core.Gpu) -> Reading {
+    Reading { value: syspulse.core.percent_text(g.busy), context: g.name.clone(), percent: g.busy }
+}
+
+/// Low is what matters for a battery, and only while it drains.
+pub fn battery_level(b: syspulse.core.Battery) -> Level {
+    if b.charge != .Discharging { return .Normal }
+    if b.percent <= 7.0 { .Critical } else if b.percent <= 15.0 { .High } else { .Normal }
+}
+
 /// The figure beside a page's name in the sidebar, for pages that come down to one.
-pub fn sidebar_figure(p: Page, snap: syspulse.core.Snapshot) -> str {
+pub fn sidebar_figure(p: Page, s: State, snap: syspulse.core.Snapshot) -> str {
     match p {
+        .Gpu => if s.gpu() is .Some(g) { gpu_reading(g).value } else { "" }
+        .Sensors => if snap.sensors.temperatures.is_empty() { "" } else { heat_reading(snap).value }
+        .Alerts => if s.watch.active() > 0 { "${s.watch.active()}" } else { "" }
         .Cpu => cpu_reading(snap).value
         .Memory => memory_reading(snap).value
         .Storage => storage_reading(snap).value
@@ -69,8 +93,19 @@ pub fn ago(seconds: u64) -> str {
     if seconds < 120 { "$seconds s ago" } else { "${seconds / 60} min ago" }
 }
 
+/// What a strip measures.
+@derive(Copy, Eq)
+pub enum Unit { Percent, Celsius }
+
+pub fn Unit.text(u: Unit, x: Option<f64>) -> str {
+    match u {
+        .Percent => syspulse.core.percent_text(x)
+        .Celsius => if x is .Some(c) { syspulse.core.celsius_text(c) } else { "—" }
+    }
+}
+
 /// The highest reading on a strip and when it was taken. `.None` before there is one.
-pub fn peak_text(s: State, h: syspulse.core.History) -> Option<str> {
+pub fn peak_text(s: State, h: syspulse.core.History, u: Unit) -> Option<str> {
     let best: Option<(f64, f64)> = .None
     let newest = 0.0
     let skip = s.times.len() - h.len()
@@ -80,5 +115,5 @@ pub fn peak_text(s: State, h: syspulse.core.History) -> Option<str> {
         if h.at(i) is .Some(x) && (best is .None || best is .Some((top, _)) && x >= top) { best = .Some((x, t)) }
     }
     let (top, at) = best?
-    .Some("Peak ${syspulse.core.percent_text(.Some(top))}, ${ago((newest - at).to_u64())}")
+    .Some("Peak ${u.text(.Some(top))}, ${ago((newest - at).to_u64())}")
 }

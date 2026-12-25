@@ -15,7 +15,44 @@ priv fn source(d: syspulse.core.FilesystemInfo, width: f32) -> str {
     out
 }
 
-pub fn storage_page(mut v: ui.View<Msg>, snap: syspulse.core.Snapshot, w: f32, look: Look) {
+priv fn total(disks: Vec<syspulse.core.DiskActivity>, read: bool) -> str {
+    let n: u64 = 0
+    for d in disks { n += if read { d.read_total } else { d.written_total } }
+    "${syspulse.core.bytes_text(n)} ${if read { "read" } else { "written" }}"
+}
+
+priv fn activity(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, look: Look) {
+    let disks = match snap.disks {
+        .Ok(d) => d
+        .Err(e) => { problem(mut v, "Disk counters couldn't be read from /proc/diskstats.", e, look); return }
+    }
+    if disks.is_empty() { v.text("none", "No physical disks were found", look.dim); return }
+    let read: Option<f64> = .None
+    let written: Option<f64> = .None
+    if s.disks.into.len() > 0 {
+        read = s.disks.into.at(s.disks.into.len() - 1)
+        written = s.disks.out.at(s.disks.out.len() - 1)
+    }
+    flow_panel(mut v, s, s.disks, Side { label: "Read", rate: read, total: total(disks, true) }, Side { label: "Write", rate: written, total: total(disks, false) }, w, 200.0, look)
+    v.col("disks", ui.Box {}) { mut v =>
+        for i in 0..disks.len() {
+            let d = disks[i]
+            // Disks that have never done anything say nothing.
+            if d.read_total + d.written_total == 0 { continue }
+            let name = if d.model is .Some(m) { "${d.name}, $m" } else { d.name.clone() }
+            v.row_ix(i, ui.Box {}) { mut v =>
+                fact(mut v, "disk", fit(name, 208.0, BODY_PT), "${syspulse.core.rate_text(d.read_rate)} read, ${syspulse.core.rate_text(d.write_rate)} written, busy ${syspulse.core.percent_text(d.busy)} of the time", look)
+            }
+        }
+    }
+}
+
+pub fn storage_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, look: Look) {
+    filesystems(mut v, snap, w, look)
+    section(mut v, "activity", w, "Disk activity", look) { mut v => activity(mut v, s, snap, w, look) }
+}
+
+priv fn filesystems(mut v: ui.View<Msg>, snap: syspulse.core.Snapshot, w: f32, look: Look) {
     let disks = match snap.storage {
         .Ok(d) => d
         .Err(e) => { problem(mut v, "Mounted filesystems couldn't be listed.", e, look); return }

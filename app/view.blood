@@ -24,7 +24,7 @@ priv fn sidebar(mut v: ui.View<Msg>, s: State, look: Look) {
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
                 if s.latest is .Some(snap) {
                     v.row("now", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-                        v.text_box("figure", sidebar_figure(p, snap), .Fill, .Hug, if on { look.num } else { look.num_dim })
+                        v.text_box("figure", sidebar_figure(p, s, snap), .Fill, .Hug, if on { look.num } else { look.num_dim })
                     }
                 }
             }
@@ -54,7 +54,10 @@ priv fn subtitle(s: State, snap: syspulse.core.Snapshot) -> str {
             if disks.len() == 1 { "1 filesystem" } else { "${disks.len()} filesystems" }
         }
         .Network => if s.interface() is .Some(i) { "Traffic on ${i.name}" } else { "" }
-        .Settings => "Kept until the window closes"
+        .Gpu => if s.gpu() is .Some(g) { g.name.clone() } else { "" }
+        .Sensors => if snap.sensors.hottest() is .Some(t) { "${t.label} is the hottest" } else { "" }
+        .Alerts => match s.watch.active() { 0 => "Nothing needs attention", 1 => "1 alert is active", n => "$n alerts are active" }
+        .Settings => if s.settings_path.is_some() && !s.save_failed { "Changes are saved as you make them" } else { "Kept until the window closes" }
     }
 }
 
@@ -85,12 +88,14 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     // Height beyond the size the pages are laid out for; strips and lists grow into it.
     let extra = std.num.max((v.height() - 760.0).floor(), 0.0)
     v.key(ui.KeyIn.Char { ch: 'f' }, ui.Mods { cmd: true }, .Find)
+    if s.target.is_some() { v.key(ui.KeyIn.Escape, ui.Mods {}, .Deselect) }
     v.row("root", ui.Box { w: .Fill, h: .Fill, style: base }) { mut v =>
         sidebar(mut v, s, look)
         v.col("main", ui.Box { w: .Fill, h: .Fill, gap: 20.0, pad: ui.Insets { left: PAGE_PAD, top: 20.0, right: PAGE_PAD, bottom: 0.0 } }) { mut v =>
             header(mut v, s, w, look)
             let body = ui.Box { h: .Fill, gap: 28.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 20.0 } }
             if s.page == .Settings { v.scroll("Settings", body) { mut v => settings_page(mut v, s, w, look) }; return }
+            if s.page == .Alerts { v.scroll("Alerts", body) { mut v => alerts_page(mut v, s, w, look) }; return }
             let .Some(snap) = s.latest else { v.text("waiting", "Collecting the first readings", look.dim); return }
             if s.page == .Processes {
                 v.col("processes", ui.Box { gap: 12.0, ..body }) { mut v => processes_page(mut v, s, snap, w, look) }
@@ -101,9 +106,11 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     .Overview => overview(mut v, s, snap, w, extra, look)
                     .Cpu => cpu_page(mut v, s, snap, w, extra, look)
                     .Memory => memory_page(mut v, s, snap, w, extra, look)
-                    .Storage => storage_page(mut v, snap, w, look)
+                    .Storage => storage_page(mut v, s, snap, w, look)
                     .Network => network_page(mut v, s, snap, w, extra, look)
-                    .Processes | .Settings => {}
+                    .Gpu => gpu_page(mut v, s, snap, w, extra, look)
+                    .Sensors => sensors_page(mut v, s, snap, w, extra, look)
+                    .Processes | .Alerts | .Settings => {}
                 }
             }
         }

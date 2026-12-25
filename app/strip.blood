@@ -3,7 +3,7 @@
 namespace syspulse.app
 
 /// Room at the right edge for the pen.
-priv const PEN_W: f32 = 12.0
+const PEN_W: f32 = 12.0
 
 /// Every page puts a name, a strip and a figure in the same three columns.
 @derive(Copy)
@@ -76,34 +76,100 @@ priv const QUIET: f32 = 1.75
 /// Keeps a whole stroke and its pen inside the strip at both extremes.
 priv const EDGE: f32 = 6.0
 
-/// One percentage over time. The page's `lead` trace gets the accent.
-pub fn percent_strip(mut v: ui.View<Msg>, key: str, s: State, h: syspulse.core.History, size: ui.Size, lead: bool) {
+/// The reading under the pointer, as its place in `State.times`.
+pub fn State.pointed(s: State) -> Option<u64> {
+    let along = s.pointer?
+    let over = span(s.times, s.interval_s)?
+    let aim = over.from + along * (over.to - over.from)
+    let best: Option<(u64, f64)> = .None
+    for i in 0..s.times.len() {
+        let .Some(t) = s.times.at(i) else { continue }
+        let off = if t > aim { t - aim } else { aim - t }
+        if t >= over.from && (best is .None || best is .Some((_, least)) && off < least) { best = .Some((i, off)) }
+    }
+    // Where nothing was recorded nearby there is nothing to read out.
+    let (at, off) = best?
+    if off > s.interval_s.to_f64() * 1.5 { .None } else { .Some(at) }
+}
+
+/// Where the pointed-at reading sits across a trace `width` wide.
+priv fn State.cursor_x(s: State, width: f32) -> Option<f32> {
+    let over = span(s.times, s.interval_s)?
+    let t = s.times.at(s.pointed()?)?
+    .Some(((t - over.from) / (over.to - over.from)).to_f32() * width)
+}
+
+/// The value of `h` under the pointer. Histories line up at their newest end.
+priv fn State.value_at(s: State, h: syspulse.core.History) -> Option<f64> {
+    let at = s.pointed()?
+    let skip = s.times.len() - h.len()
+    if at < skip { .None } else { h.at(at - skip) }
+}
+
+priv const READOUT_LINE: f32 = 20.0
+
+/// One canvas with the pointer's rule across it and the values there written beside it.
+priv fn lane(mut v: ui.View<Msg>, key: str, s: State, size: ui.Size, values: Vec<str>, readout_w: f32, paint: |mut ui.canvas.Ctx| -> ()) {
+    let width = size.w - PEN_W
+    let cursor = s.cursor_x(width)
+    v.stack(key, ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
+        v.canvas_static("trace", size) { mut c =>
+            paper(mut c, width, size.h)
+            if cursor is .Some(x) { c.line(ui.canvas.Pt.new(x, 0.0), ui.canvas.Pt.new(x, size.h), ui.canvas.StrokeStyle { width: 1.0, ink: muted() }) }
+            paint(mut c)
+        }
+        let .Some(x) = cursor else { return }
+        // On the side with more room, so it never covers the edge or runs past it.
+        let left = if x > size.w / 2.0 { x - readout_w - 8.0 } else { x + 8.0 }
+        v.col("readout", ui.Box { h: .Fill, justify: .Center, pad: ui.Insets { left: std.num.max(left, 0.0), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            let box = v.style(ui.Style { bg: .Some(raised()), radius: 4.0 })
+            let words = v.style(ui.Style { font: ui.Font.aligned(SMALL_PT, FACE, .Center), color: .Some(text()) })
+            v.col("box", ui.Box { w: .Fixed(readout_w), pad: ui.Insets.xy(4.0, 4.0), style: box }) { mut v =>
+                for i in 0..values.len() {
+                    v.row_ix(i, ui.Box { h: .Fixed(READOUT_LINE), align: .Center }) { mut v => v.text_box("value", values[i], .Fill, .Hug, words) }
+                }
+            }
+        }
+    }
+}
+
+/// One figure over time, on a scale from 0 to 100. The page's `lead` trace gets the accent.
+pub fn level_strip(mut v: ui.View<Msg>, key: str, s: State, h: syspulse.core.History, u: Unit, size: ui.Size, lead: bool) {
     let line = if lead { ui.canvas.StrokeStyle { width: LEAD, ink: accent() } } else { ui.canvas.StrokeStyle { width: QUIET, ink: secondary() } }
-    v.canvas_static(key, size) { mut c =>
-        paper(mut c, size.w - PEN_W, size.h)
+    lane(mut v, key, s, size, [u.text(s.value_at(h))], 72.0) { mut c =>
         if span(s.times, s.interval_s) is .Some(over) {
             trace(mut c, s.times, h, over, Scale { zero_y: size.h - EDGE, top_y: EDGE, top: 100.0 }, size.w - PEN_W, line)
         }
     }
 }
 
-/// Receiving above the middle line and sending below it, on one scale so they compare.
-pub fn traffic_strip(mut v: ui.View<Msg>, key: str, s: State, n: NetHistory, size: ui.Size, lead: bool) {
+/// `into` above the middle line and `out` below it, on one scale so they compare. `up` and `down`
+/// name them for the readout.
+pub fn flow_strip(mut v: ui.View<Msg>, key: str, s: State, n: Flow, up: str, down: str, size: ui.Size, lead: bool) {
     let top = n.axis_top()
     let mid = size.h / 2.0
     let (received, sent) = if lead { (accent(), secondary()) } else { (secondary(), muted()) }
     let weight = if lead { LEAD } else { QUIET }
-    v.canvas_static(key, size) { mut c =>
-        paper(mut c, size.w - PEN_W, size.h)
+    let values: Vec<str> = ["$up ${syspulse.core.rate_text(s.value_at(n.into))}", "$down ${syspulse.core.rate_text(s.value_at(n.out))}"]
+    lane(mut v, key, s, size, values, 152.0) { mut c =>
         if span(s.times, s.interval_s) is .Some(over) {
-            trace(mut c, s.times, n.rx, over, Scale { zero_y: mid - 1.0, top_y: EDGE, top }, size.w - PEN_W, ui.canvas.StrokeStyle { width: weight, ink: received })
-            trace(mut c, s.times, n.tx, over, Scale { zero_y: mid + 1.0, top_y: size.h - EDGE, top }, size.w - PEN_W, ui.canvas.StrokeStyle { width: QUIET, ink: sent })
+            trace(mut c, s.times, n.into, over, Scale { zero_y: mid - 1.0, top_y: EDGE, top }, size.w - PEN_W, ui.canvas.StrokeStyle { width: weight, ink: received })
+            trace(mut c, s.times, n.out, over, Scale { zero_y: mid + 1.0, top_y: size.h - EDGE, top }, size.w - PEN_W, ui.canvas.StrokeStyle { width: QUIET, ink: sent })
         }
     }
 }
 
-/// The clock under a strip: its start, its middle and its newest reading.
+/// The clock under a strip: its start, its middle and its newest reading, or the time under the
+/// pointer.
 pub fn time_axis(mut v: ui.View<Msg>, s: State, strip_w: f32, look: Look) {
+    if s.cursor_x(strip_w - PEN_W) is .Some(x) && s.pointed() is .Some(at) && s.times.at(at) is .Some(t) && span(s.times, s.interval_s) is .Some(over) {
+        let label_w: f32 = 96.0
+        v.row("time", ui.Box { w: .Fixed(strip_w), h: .Fixed(20.0), align: .Center }) { mut v =>
+            v.spacer("before", .Fixed((x - label_w / 2.0).clamp(0.0, strip_w - label_w)), .Fill)
+            v.text_box("at", ago((over.to - t + 0.5).to_u64()), .Fixed(label_w), .Hug, look.small_center)
+        }
+        return
+    }
     let whole = syspulse.core.HISTORY_CAP * s.interval_s / 60
     let roomy = strip_w > 240.0
     let part = ui.Sizing.Fixed((strip_w - PEN_W) / if roomy { 3.0 } else { 2.0 })
@@ -126,4 +192,4 @@ pub fn nice_rate(x: f64) -> f64 {
     }
 }
 
-pub fn NetHistory.axis_top(n: NetHistory) -> f64 { nice_rate(std.num.max(n.rx.peak(), n.tx.peak())) }
+pub fn Flow.axis_top(n: Flow) -> f64 { nice_rate(std.num.max(n.into.peak(), n.out.peak())) }

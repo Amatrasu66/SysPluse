@@ -1,35 +1,39 @@
 namespace syspulse.app
 
-/// `extra` columns give way in a narrow window, so the figures always show.
-priv struct Column { key: syspulse.core.SortKey, label: str, width: f32, right: bool = false, extra: bool = false }
+/// Columns with a higher `rank` give way first in a narrow window, and those that share one go
+/// together. Rank 0 always shows.
+priv struct Column { key: syspulse.core.SortKey, label: str, width: f32, right: bool = false, rank: u64 = 0 }
 
 /// The name column takes what the others leave.
-priv const COLUMNS: [Column; 6] = [
-    Column { key: .Pid, label: "PID", width: 72.0, right: true }
+priv const COLUMNS: [Column; 8] = [
+    Column { key: .Pid, label: "PID", width: 64.0, right: true }
     Column { key: .Name, label: "Name", width: 0.0 }
-    Column { key: .User, label: "User", width: 112.0, extra: true }
-    Column { key: .State, label: "State", width: 96.0, extra: true }
-    Column { key: .Cpu, label: "CPU", width: 80.0, right: true }
-    Column { key: .Memory, label: "Memory", width: 104.0, right: true }
+    Column { key: .User, label: "User", width: 96.0, rank: 2 }
+    Column { key: .State, label: "State", width: 88.0, rank: 3 }
+    Column { key: .Cpu, label: "CPU", width: 72.0, right: true }
+    Column { key: .Memory, label: "Memory", width: 88.0, right: true }
+    Column { key: .Down, label: "Download", width: 96.0, right: true, rank: 1 }
+    Column { key: .Up, label: "Upload", width: 96.0, right: true, rank: 1 }
 ]
 
 const CELL_GAP: f32 = 16.0
 const ROW_PAD: f32 = 12.0
-
 const NAME_MIN: f32 = 104.0
 
 /// The columns shown at table width `w`, each with its final width.
 pub fn columns_for(w: f32) -> Vec<Column> {
-    let all = 2.0 * ROW_PAD + NAME_MIN
-    for c in COLUMNS { if c.key != .Name { all += c.width + CELL_GAP } }
-    let out: Vec<Column> = []
-    let rest = w - 2.0 * ROW_PAD
-    for c in COLUMNS {
-        if c.extra && all > w { continue }
-        if c.key != .Name { rest -= c.width + CELL_GAP }
-        out.push(c.clone())
+    let used = 2.0 * ROW_PAD
+    let shown: u64 = 0
+    for rank in 0..4u64 {
+        let more: f32 = 0.0
+        for c in COLUMNS { if c.rank == rank && c.key != .Name { more += c.width + CELL_GAP } }
+        if rank > 0 && used + more + NAME_MIN > w { break }
+        used += more
+        shown = rank
     }
-    for c in mut out { if c.key == .Name { c.width = rest } }
+    let out: Vec<Column> = []
+    for c in COLUMNS { if c.rank <= shown { out.push(c.clone()) } }
+    for c in mut out { if c.key == .Name { c.width = w - used } }
     out
 }
 
@@ -41,6 +45,44 @@ priv fn cell(p: syspulse.core.ProcessInfo, key: syspulse.core.SortKey) -> str {
         .State => syspulse.core.state_label(p.state).clone()
         .Cpu => syspulse.core.percent_text(p.cpu)
         .Memory => syspulse.core.bytes_text(p.memory)
+        .Down => syspulse.core.rate_text(p.down())
+        .Up => syspulse.core.rate_text(p.up())
+    }
+}
+
+priv fn signal_name(g: syspulse.core.Signal) -> str { match g { .End => "End", .Kill => "Force stop" } }
+
+/// What there is to say about the selected process.
+priv fn target_text(s: State, t: Target) -> str {
+    let who = "${t.name}, PID ${t.pid}"
+    if t.asking is .Some(g) {
+        return match g {
+            .End => "End $who? It's asked to close, and may lose work that isn't saved."
+            .Kill => "Force stop $who? It stops at once and loses anything that isn't saved."
+        }
+    }
+    if t.sent is .Some(.Err(e)) { return "$who. ${e.label()}." }
+    if !s.target_alive() { return "$who has ended." }
+    if t.sent is .Some(.Ok(g)) {
+        return match g { .End => "$who was asked to close and is still running.", .Kill => "$who is being stopped." }
+    }
+    who
+}
+
+/// Actions for the selected process, in the place of the note under the table.
+priv fn target_bar(mut v: ui.View<Msg>, s: State, t: Target, look: Look) {
+    v.row("target", ui.Box { gap: 8.0, min_h: 36.0, align: .Center }) { mut v =>
+        v.text_box("text", target_text(s, t), .Fill, .Hug, look.body)
+        if t.asking is .Some(g) {
+            choice(mut v, "yes", signal_name(g), true, .Confirm)
+            choice(mut v, "no", "Cancel", false, .Select { pid: t.pid, started: t.started, name: t.name.clone() })
+            return
+        }
+        if s.target_alive() {
+            choice(mut v, "end", "End", false, .Ask { signal: .End })
+            choice(mut v, "kill", "Force stop", false, .Ask { signal: .Kill })
+        }
+        choice(mut v, "close", "Close", false, .Deselect)
     }
 }
 
@@ -86,6 +128,8 @@ pub fn processes_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapsho
     let columns = columns_for(w)
     search(mut v, s)
     let table = v.style(ui.Style { bg: .Some(well()), radius: 4.0, clip_children: true })
+    let chosen = v.style(ui.Style { bg: .Some(raised()) })
+    let plain_row = v.style(ui.Style { bg: .Some(well()), hover_bg: .Some(ruling()) })
     v.col("table", ui.Box { h: .Fill, style: table }) { mut v =>
         head(mut v, s.order, columns)
         if order.is_empty() {
@@ -94,10 +138,12 @@ pub fn processes_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapsho
         v.scroll("rows", ui.Box { h: .Fill }) { mut v =>
             for at in order {
                 let p = list.items[at]
+                let on = if s.target is .Some(t) { t.pid == p.pid && t.started == p.started } else { false }
                 // Keyed by PID, so a row keeps its identity when the order changes.
-                v.row_ix(p.pid, ui.Box { h: .Fixed(28.0), gap: CELL_GAP, align: .Center, pad: ui.Insets.xy(ROW_PAD, 0.0) }) { mut v =>
+                v.row_ix(p.pid, ui.Box { h: .Fixed(28.0), gap: CELL_GAP, align: .Center, pad: ui.Insets.xy(ROW_PAD, 0.0), style: if on { chosen } else { plain_row } }) { mut v =>
+                    v.on_click(.Select { pid: p.pid, started: p.started, name: p.name.clone() })
                     for c in columns {
-                        let plain = c.key == .Name || c.key == .Cpu || c.key == .Memory
+                        let plain = c.key != .Pid && c.key != .User && c.key != .State
                         let st = if c.right { if plain { look.num } else { look.num_dim } } else if plain { look.body } else { look.dim }
                         v.text_box(c.label, fit(cell(p, c.key), c.width, BODY_PT), .Fixed(c.width), .Hug, st)
                     }
@@ -105,5 +151,6 @@ pub fn processes_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapsho
             }
         }
     }
-    v.text("note", "100% CPU is one logical CPU fully busy. Memory counts shared pages in every process that uses them.", look.small)
+    if s.target is .Some(t) { target_bar(mut v, s, t, look); return }
+    v.text("note", "Choose a process to end it. 100% CPU is one logical CPU fully busy. Memory counts shared pages in every process that uses them. Download and upload count TCP, for your own processes.", look.small)
 }

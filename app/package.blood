@@ -2,7 +2,7 @@
 Package {
     name: "syspulse.app"
     entry: "syspulse.app.main"
-    caps: [.Fs, .Clock, .Scheduler, .Stdio, .Process]
+    caps: [.Fs, .Clock, .Scheduler, .Stdio, .Process, .Env]
     test_caps: [.Fs, .Clock, .Scheduler]
     deps: [
         Dep { name: "syspulse.core", caps: [.Fs, .Clock], allow_ffi: true }

@@ -9,15 +9,34 @@ priv const SETTLE_MS: i64 = 600
 /// The longest a one-CPU system holds the window for a reading, per look.
 priv const ONE_CPU_WAIT_NS: u64 = 50_000_000
 
-/// Owns the collector. Each request yields one snapshot; closing `requests` ends it. Both channels
-/// hold one item, so nothing piles up behind a slow reading.
-priv fn collect(requests: std.sync.Channel<()>, results: std.sync.Channel<syspulse.core.Snapshot>)
-    needs { std.sys.Fs, std.sys.Clock, syspulse.core.Disks }
+/// What the window asks of the worker, one at a time.
+priv enum Job {
+    Read
+    Notify { notices: Vec<syspulse.core.Notice> }
+}
+
+priv enum Answer {
+    Reading { snap: syspulse.core.Snapshot }
+    Notified { result: Result<(), syspulse.core.NotifyError> }
+}
+
+priv fn notify(bus: str, notices: Vec<syspulse.core.Notice>) needs { syspulse.core.Notifier } fails { syspulse.core.NotifyError } {
+    for n in notices { syspulse.core.Notifier.send(bus, n)? }
+}
+
+/// Owns the collector. Each job yields one answer; closing `jobs` ends it. Both channels hold one
+/// item, so nothing piles up behind a slow reading.
+priv fn work(jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, bus: str)
+    needs { std.sys.Fs, std.sys.Clock, syspulse.core.Disks, syspulse.core.Sockets, syspulse.core.Notifier }
 {
     let c = syspulse.core.Collector.new()
     loop {
-        requests.recv() catch { std.sync.ChannelClosed => return }
-        if results.send(c.refresh()).is_err() { return }
+        let job = jobs.recv() catch { std.sync.ChannelClosed => return }
+        let answer: Answer = match move job {
+            .Read => .Reading { snap: c.refresh() }
+            .Notify { notices } => .Notified { result: try notify(bus, notices) }
+        }
+        if answers.send(move answer).is_err() { return }
     }
 }
 
@@ -31,23 +50,47 @@ priv fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     if s.latest is .Some(snap) && snap.seq == 1 { sh.every("settle", std.time.millis(SETTLE_MS), .Tick) }
 }
 
-/// One message: takes a finished reading, asks for the next, then updates the window's own state.
-priv fn handle(mut s: State, move msg: Msg, requests: std.sync.Channel<()>, results: std.sync.Channel<syspulse.core.Snapshot>, mut cmds: ui.Cmds<Msg>)
-    needs { std.sys.Clock, std.tasks.Tasks }
+/// Sends the signal the user agreed to.
+priv fn confirm(mut s: State) needs { syspulse.core.Signals } {
+    let .Some(t) = s.target else { return }
+    let .Some(signal) = t.asking else { return }
+    let sent: Result<syspulse.core.Signal, syspulse.core.SignalError> = try {
+        syspulse.core.Signals.send(t.pid, t.started, signal)?
+        signal
+    }
+    s.target = .Some(Target { asking: .None, sent: .Some(sent), ..t.clone() })
+}
+
+/// One message: takes a finished answer, asks for the next thing, then updates the window's own
+/// state and saves any choice that changed.
+priv fn handle(mut s: State, move msg: Msg, jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, mut cmds: ui.Cmds<Msg>)
+    needs { std.sys.Clock, std.tasks.Tasks, std.sys.Fs, syspulse.core.Signals }
 {
     s.now_ns = std.sys.Clock.now()
     if msg is .Drain {
         // With one CPU the pool has one slot, and only a waiting task lends it to the worker.
         let wait_ns: u64 = if std.tasks.Tasks.width() > 1 { 0 } else { ONE_CPU_WAIT_NS }
-        if results.recv_timeout(wait_ns) is .Ok(snap) {
+        if answers.recv_timeout(wait_ns) is .Ok(answer) {
             s.asked = false
-            s.receive(move snap)
+            match move answer {
+                .Reading { snap } => s.receive(move snap)
+                .Notified { result } => s.notified = .Some(result)
+            }
         }
     }
     if msg is .Find { cmds.focus(search_id()) }
+    if msg is .Confirm { confirm(mut s) }
     let due = if s.paused { msg is .TogglePause } else { msg is .Tick }
-    if due && !s.asked { s.asked = requests.try_send(()).is_ok() }
+    let before = s.settings()
     update(mut s, move msg)
+    if !s.asked && !s.outbox.is_empty() {
+        s.asked = jobs.try_send(.Notify { notices: s.outbox.clone() }).is_ok()
+        if s.asked { s.outbox = [] }
+    }
+    if due && !s.asked { s.asked = jobs.try_send(.Read).is_ok() }
+    if s.settings_path is .Some(path) && s.settings() != before {
+        s.save_failed = (try syspulse.core.save_settings(path, s.settings())).is_err()
+    }
 }
 
 /// The bundled font, found next to the program wherever it's started from.
@@ -57,17 +100,17 @@ priv fn font_path() -> str needs { std.sys.Fs } {
 }
 
 /// Runs the window until it closes. Answers false when none could be opened.
-priv fn run_window(mut s: State, requests: std.sync.Channel<()>, results: std.sync.Channel<syspulse.core.Snapshot>) -> bool
-    needs { ui.WindowHost, std.sys.Fs, std.sys.Clock, std.tasks.Tasks }
+priv fn run_window(mut s: State, jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>) -> bool
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, syspulse.core.Signals }
 {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     r.font(FACE, font_path())
     let opened = false
-    s.asked = requests.try_send(()).is_ok()
+    s.asked = jobs.try_send(.Read).is_ok()
     loop {
         let more = r.next(mut s, shell, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds =>
-            handle(mut s, move msg, requests, results, mut cmds)
+            handle(mut s, move msg, jobs, answers, mut cmds)
         })
         if r.open_count() > 0 { opened = true }
         // A window closed at once is gone before it can be counted, so only an error means it never opened.
@@ -76,21 +119,29 @@ priv fn run_window(mut s: State, requests: std.sync.Channel<()>, results: std.sy
     }
 }
 
+priv fn env(name: str) -> Option<str> needs { std.sys.Env } {
+    let value = std.sys.Env.var(name)?
+    if value.is_empty() { .None } else { .Some(value) }
+}
+
 pub fn main() -> u8 {
-    provide { std.tasks.PoolTasks, std.sys.Host, syspulse.core.StatvfsSys, syspulse.core.Disks.Live, ui.WindowHost } {
-        let requests = std.sync.Channel.new<()>(1)
-        let results = std.sync.Channel.new<syspulse.core.Snapshot>(1)
+    provide { std.tasks.PoolTasks, std.sys.Host, syspulse.core.StatvfsSys, syspulse.core.LinuxSys, syspulse.core.Disks.Live, syspulse.core.Sockets.Live, syspulse.core.Notifier.Live, syspulse.core.Signals.Live, ui.WindowHost } {
+        let jobs = std.sync.Channel.new<Job>(1)
+        let answers = std.sync.Channel.new<Answer>(1)
         let s = State.new(syspulse.core.read_host())
+        s.settings_path = syspulse.core.settings_path(env("XDG_CONFIG_HOME"), env("HOME"))
+        s.restore(syspulse.core.load_settings(s.settings_path))
+        let bus = env("DBUS_SESSION_BUS_ADDRESS") ?? (if env("XDG_RUNTIME_DIR") is .Some(d) { "unix:path=$d/bus" } else { "" })
         let opened = false
         scope {
-            let worker = fork { collect(requests, results) }
-            opened = run_window(mut s, requests, results)
-            std.sync.Channel.close(requests)
-            std.sync.Channel.close(results)
+            let worker = fork { work(jobs, answers, bus) }
+            opened = run_window(mut s, jobs, answers)
+            std.sync.Channel.close(jobs)
+            std.sync.Channel.close(answers)
             std.tasks.Task.join_ok(move worker)
         }
-        std.sync.Channel.release(move requests)
-        std.sync.Channel.release(move results)
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move answers)
         if opened { return 0 }
         std.sys.Stdio.eprintln("syspulse: couldn't open a window. It needs a Wayland or X11 session and a Vulkan driver.")
         1

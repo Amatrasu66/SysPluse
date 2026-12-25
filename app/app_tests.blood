@@ -2,7 +2,10 @@
 namespace syspulse.app
 
 priv fn proc(pid: u64, name: str, cpu: f64, memory: u64) -> syspulse.core.ProcessInfo {
-    syspulse.core.ProcessInfo { pid, name: name.clone(), user: .Some("ada"), state: 'S', cpu: .Some(cpu), memory }
+    syspulse.core.ProcessInfo {
+        pid, started: 5, name: name.clone(), user: .Some("ada"), state: 'S', cpu: .Some(cpu), memory
+        net: .Some(syspulse.core.NetUse { rx: cpu * 1024.0, tx: 0.0 }), gpu: if pid == 42 { .Some(12.5) } else { .None }
+    }
 }
 
 priv fn iface(name: str, state: str, rx: Option<f64>) -> syspulse.core.InterfaceMetrics {
@@ -28,6 +31,17 @@ priv fn reading(seq: u64, cpu: Option<f64>) -> syspulse.core.Snapshot {
         ])
         processes: .Ok(syspulse.core.ProcessList { items: [proc(1, "init", 0.0, 9), proc(42, "firefox", 31.0, 900), proc(7, "kitty", 2.0, 80)], unreadable: 0 })
         system: .Ok(syspulse.core.SystemMetrics { uptime_s: 3700, load: .Some((0.5, 0.25, 0.1)) })
+        disks: .Ok([syspulse.core.DiskActivity { name: "sda", model: .Some("Tidy SSD"), read_total: GIB, written_total: 2 * GIB, read_rate: .Some(3145728.0), write_rate: .Some(0.0), busy: .Some(4.0) }])
+        gpus: [syspulse.core.Gpu { slot: "0000:00:02.0", name: "Intel HD Graphics 520", driver: "i915", busy: cpu, source: .Programs, mhz: .Some(450), max_mhz: .Some(1000), memory_used: .None, memory_total: .None }]
+        sensors: syspulse.core.Sensors {
+            temperatures: [
+                syspulse.core.Temperature { label: "CPU, Package id 0", celsius: 61.0, critical: .Some(100.0) }
+                syspulse.core.Temperature { label: "NVMe drive, Composite", celsius: 38.0, critical: .None }
+            ]
+            fans: [syspulse.core.Fan { label: "ThinkPad", rpm: 2900 }]
+        }
+        batteries: [syspulse.core.Battery { name: "BAT0", percent: 64.0, charge: .Discharging, watts: .Some(9.5), seconds: .Some(7500), health: .Some(81.0), cycles: .Some(312) }]
+        sockets: .Ok(())
     }
 }
 
@@ -38,6 +52,7 @@ priv fn host() -> syspulse.core.HostInfo {
 priv fn failed(e: syspulse.core.CollectError) -> syspulse.core.Snapshot {
     syspulse.core.Snapshot {
         seq: 1, at_ns: 0, took_ns: 0, cpu: .Err(e), memory: .Err(e), network: .Err(e), storage: .Err(e), processes: .Err(e), system: .Err(e)
+        disks: .Err(e), gpus: [], sensors: syspulse.core.Sensors { temperatures: [], fans: [] }, batteries: [], sockets: .Err(e)
     }
 }
 
@@ -56,7 +71,7 @@ test "every page draws before the first reading, and says it is waiting" {
         let text = screen(s, 1180.0, 760.0)
         assert text.contains(p.title())
         assert text.contains("Starting")
-        if p != .Settings { assert text.contains("Collecting the first readings") }
+        if p != .Settings && p != .Alerts { assert text.contains("Collecting the first readings") }
     }
 }
 
@@ -66,13 +81,16 @@ test "every page draws a full reading at the default, a small and a television s
     s.receive(reading(2, .Some(37.5)))
     s.receive(reading(3, .Some(41.0)))
     s.now_ns = 6_100_000_000
-    let expect: [(Page, [str; 3]); 7] = [
+    let expect: [(Page, [str; 3]); 10] = [
         (.Overview, ["41.0%", "Arch Linux", "firefox"])
         (.Cpu, ["41.0%", "CPU 1", "2300 MHz"])
         (.Memory, ["25.0%", "Reclaimable cache", "MemAvailable"])
         (.Processes, ["42", "firefox", "31.0%"])
-        (.Storage, ["93.0%", "Critical", "Network mount"])
-        (.Network, ["2.0 KiB/s", "wlan0", "Through wlan0"])
+        (.Storage, ["93.0%", "Network mount", "3.0 MiB/s read"])
+        (.Network, ["2.0 KiB/s", "Through wlan0", "31.0 KiB/s"])
+        (.Gpu, ["Intel HD Graphics 520", "12.5%", "450 MHz, up to 1000 MHz"])
+        (.Sensors, ["61 °C", "2900 rpm", "Discharging at 9.5 W, 2 h 5 min until empty"])
+        (.Alerts, ["Hottest sensor", "Send a test", "/ is nearly full"])
         (.Settings, ["5 seconds", VERSION, "MIT"])
     ]
     for (page, words) in expect {
@@ -91,10 +109,12 @@ test "a source that can't be read is named, never drawn as zero" {
     for p in PAGES {
         s.page = p
         let text = screen(s, 1180.0, 760.0)
-        if p != .Settings { assert text.contains("Permission denied") }
+        if p == .Gpu { assert text.contains("No graphics card was found") }
+        else if p == .Sensors { assert text.contains("reports no temperatures") && text.contains("no battery") }
+        else if p != .Settings && p != .Alerts { assert text.contains("Permission denied") }
         assert !text.contains("0.0%")
     }
-    assert peak_text(s, s.cpu).is_none() && peak_text(s, s.memory).is_none()
+    assert peak_text(s, s.cpu, .Percent).is_none() && peak_text(s, s.memory, .Percent).is_none()
 }
 
 test "the header tells live, paused and stalled apart" {
@@ -142,7 +162,7 @@ test "clicking and typing drive the process table" {
 }
 
 test "the process table always fits, and never gives up its figures" {
-    for w in [472.0f32, 671.0, 672.0, 892.0, 1632.0] {
+    for (w, count) in [(472.0f32, 4u64), (623.0, 4), (624.0, 6), (735.0, 6), (736.0, 7), (839.0, 7), (840.0, 8), (1632.0, 8)] {
         let used = 2.0 * ROW_PAD - CELL_GAP
         let figures: u64 = 0
         let columns = columns_for(w)
@@ -152,8 +172,101 @@ test "the process table always fits, and never gives up its figures" {
             if c.key == .Cpu || c.key == .Memory { figures += 1 }
         }
         assert used <= w && figures == 2
-        assert columns.len() == (if w >= 672.0 { 6 } else { 4 })
+        assert columns.len() == count
     }
+}
+
+priv fn text_on(scene: ui.Scene<Msg>) -> str { std.text.from_utf8_lossy(scene.slab.v.decl.bytes) }
+
+test "pointing at a strip reads out that moment on every lane, and leaving puts the clock back" {
+    let s = State.new(host())
+    for i in 1..61u64 { s.receive(reading(i, .Some(i.to_f64()))) }
+    let scene = ui.Scene.open<Msg>(4096, 1180.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert !text_on(scene).contains("Down 2.0 KiB/s")
+    // Three quarters along 240 s is 60 s before the newest reading, which is number 60 of 2 s each.
+    let strip_x = SIDEBAR_W + PAGE_PAD + 176.0 + COLUMN_GAP
+    let strip_w = Columns.new(1180.0 - SIDEBAR_W - 2.0 * PAGE_PAD).strip
+    scene.input_with(mut s, .Move { x: strip_x + (strip_w - PEN_W) * 0.75, y: 200.0 }, draw, on_test)
+    assert s.pointer.is_some()
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let text = text_on(scene)
+    assert text.contains("30.0%") && text.contains("25.0%") && text.contains("Down 2.0 KiB/s") && text.contains("60 s ago")
+    scene.input_with(mut s, .Move { x: 40.0, y: 600.0 }, draw, on_test)
+    assert s.pointer.is_none()
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert text_on(scene).contains("4 min ago")
+}
+
+test "pointing where nothing was recorded reads out nothing" {
+    let s = State.new(host())
+    s.receive(reading(1, .Some(5.0)))
+    update(mut s, .Point { along: 0.2 })
+    assert s.pointed().is_none()
+    update(mut s, .Point { along: 1.0 })
+    assert s.pointed() == .Some(0)
+}
+
+test "ending a process takes a choice and a yes" {
+    let s = State.new(host())
+    s.receive(reading(1, .Some(5.0)))
+    s.page = .Processes
+    let scene = ui.Scene.open<Msg>(4096, 1180.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let page = ui.key("root").child("main").child("processes")
+    scene.input_with(mut s, .Activate { id: page.child("table").child("rows").index(42) }, draw, on_test)
+    let .Some(chosen) = s.target else { assert false; return }
+    assert chosen.pid == 42 && chosen.started == 5 && chosen.asking.is_none()
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert text_on(scene).contains("firefox, PID 42")
+    scene.input_with(mut s, .Activate { id: page.child("target").child("kill") }, draw, on_test)
+    assert s.target is .Some(t) && t.asking == .Some(.Kill)
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert text_on(scene).contains("Force stop firefox, PID 42?")
+    scene.input_with(mut s, .Activate { id: page.child("target").child("no") }, draw, on_test)
+    assert s.target is .Some(t) && t.asking.is_none()
+
+    // A refusal is explained, and a PID that now belongs to something else counts as ended.
+    s.target = .Some(Target { pid: 42, started: 5, name: "firefox", sent: .Some(.Err(.Denied)) })
+    assert screen(s, 1180.0, 760.0).contains("You don't have permission to end it")
+    s.target = .Some(Target { pid: 42, started: 4, name: "firefox", sent: .Some(.Ok(.End)) })
+    assert screen(s, 1180.0, 760.0).contains("firefox, PID 42 has ended")
+    update(mut s, .Deselect)
+    assert s.target.is_none()
+}
+
+test "alerts are listed, and only sent when wanted" {
+    let s = State.new(host())
+    s.receive(reading(1, .Some(5.0)))
+    assert s.log.len() == 1 && s.log[0].notice.title == "/ is nearly full" && s.outbox.len() == 1
+    s.receive(reading(2, .Some(5.0)))
+    assert s.log.len() == 1 && s.watch.active() == 1
+    let quiet = State.new(host())
+    update(mut quiet, .SetNotify { on: false })
+    quiet.receive(reading(1, .Some(5.0)))
+    assert quiet.log.len() == 1 && quiet.outbox.is_empty()
+    update(mut quiet, .SetRule { kind: .Storage, rule: syspulse.core.AlertRule { on: false, limit: 90 } })
+    quiet.receive(reading(2, .Some(5.0)))
+    assert quiet.watch.active() == 0
+}
+
+test "remembered choices come back" {
+    let s = State.new(host())
+    update(mut s, .Interval { seconds: 5 })
+    update(mut s, .Sort { key: .Down })
+    update(mut s, .Pick { name: "eth0" })
+    update(mut s, .SetRule { kind: .Battery, rule: syspulse.core.AlertRule { on: false, limit: 25 } })
+    let next = State.new(host())
+    next.restore(syspulse.core.parse_settings(syspulse.core.settings_text(s.settings())))
+    assert next.settings() == s.settings() && next.interval_s == 5 && next.order.key == .Down
+}
+
+test "heat is judged by the sensor's own limit" {
+    assert heat_level(syspulse.core.Temperature { label: "a", celsius: 72.0, critical: .Some(80.0) }) == .High
+    assert heat_level(syspulse.core.Temperature { label: "a", celsius: 72.0, critical: .None }) == .Normal
+    assert heat_level(syspulse.core.Temperature { label: "a", celsius: 95.0, critical: .None }) == .Critical
 }
 
 test "sorting starts with the useful end and flips on a second click" {
@@ -184,7 +297,7 @@ test "histories stay bounded and line up however long it runs" {
     let s = State.new(host())
     for i in 1..400u64 { s.receive(reading(i, .Some(i.to_f64() / 10.0))) }
     assert s.cpu.len() == syspulse.core.HISTORY_CAP && s.times.len() == syspulse.core.HISTORY_CAP
-    assert s.nets.len() == 2 && s.nets[0].rx.len() == syspulse.core.HISTORY_CAP
+    assert s.nets.len() == 2 && s.nets[0].into.len() == syspulse.core.HISTORY_CAP && s.disks.out.len() == syspulse.core.HISTORY_CAP && s.gpus[0].busy.len() == syspulse.core.HISTORY_CAP
     assert s.cpu.at(s.cpu.len() - 1) == .Some(39.9)
     update(mut s, .TogglePause)
     assert s.cpu.at(s.cpu.len() - 1) == .None
@@ -208,11 +321,11 @@ test "levels start exactly at their thresholds" {
 
 test "a peak is the highest reading and how long ago it was" {
     let s = State.new(host())
-    assert peak_text(s, s.cpu).is_none()
+    assert peak_text(s, s.cpu, .Percent).is_none()
     for x in [5.0f64, 80.5, 12.0] { s.receive(reading(s.times.len() + 1, .Some(x))) }
-    assert peak_text(s, s.cpu) == .Some("Peak 80.5%, 2 s ago")
+    assert peak_text(s, s.cpu, .Percent) == .Some("Peak 80.5%, 2 s ago")
     s.receive(reading(4, .Some(80.5)))
-    assert peak_text(s, s.cpu) == .Some("Peak 80.5%, just now")
+    assert peak_text(s, s.cpu, .Percent) == .Some("Peak 80.5%, just now")
 }
 
 test "rate axes step 1, 2, 5 in binary units" {
