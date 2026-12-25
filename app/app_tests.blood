@@ -70,10 +70,10 @@ test "every page draws a full reading at the default, a small and a television s
         (.Overview, ["41.0%", "Arch Linux", "firefox"])
         (.Cpu, ["41.0%", "CPU 1", "2300 MHz"])
         (.Memory, ["25.0%", "Reclaimable cache", "MemAvailable"])
-        (.Processes, ["42", "ada", "Sleeping"])
+        (.Processes, ["42", "firefox", "31.0%"])
         (.Storage, ["93.0%", "Critical", "Network mount"])
-        (.Network, ["2.0 KiB/s", "wlan0", "Default route"])
-        (.Settings, ["5 seconds", VERSION, BLOOD_VERSION])
+        (.Network, ["2.0 KiB/s", "wlan0", "Through wlan0"])
+        (.Settings, ["5 seconds", VERSION, "MIT"])
     ]
     for (page, words) in expect {
         s.page = page
@@ -94,7 +94,7 @@ test "a source that can't be read is named, never drawn as zero" {
         if p != .Settings { assert text.contains("Permission denied") }
         assert !text.contains("0.0%")
     }
-    assert s.cpu.known() == 0 && s.memory.known() == 0
+    assert peak_text(s, s.cpu).is_none() && peak_text(s, s.memory).is_none()
 }
 
 test "the header tells live, paused and stalled apart" {
@@ -105,10 +105,11 @@ test "the header tells live, paused and stalled apart" {
     assert s.status() == .Live && s.age_s() == 2
     s.now_ns = 12_000_000_000
     assert s.status() == .Stale
-    assert screen(s, 1180.0, 760.0).contains("Updated 10 s ago")
+    assert screen(s, 1180.0, 760.0).contains("Not updating, last read 10 s ago")
     update(mut s, .TogglePause)
     assert s.status() == .Paused
-    assert screen(s, 1180.0, 760.0).contains("Resume")
+    let text = screen(s, 1180.0, 760.0)
+    assert text.contains("Resume") && text.contains("Paused, last read 10 s ago")
 }
 
 priv fn on_test(mut s: State, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -137,7 +138,22 @@ test "clicking and typing drive the process table" {
     assert s.query == "fire"
     let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
     let text = std.text.from_utf8_lossy(scene.slab.v.decl.bytes)
-    assert text.contains("1 of 3 processes") && text.contains("firefox") && !text.contains("kitty")
+    assert text.contains("1 of 3 processes") && text.contains("firefox") && text.contains("ada") && text.contains("Sleeping") && !text.contains("kitty")
+}
+
+test "the process table always fits, and never gives up its figures" {
+    for w in [472.0f32, 671.0, 672.0, 892.0, 1632.0] {
+        let used = 2.0 * ROW_PAD - CELL_GAP
+        let figures: u64 = 0
+        let columns = columns_for(w)
+        for c in columns {
+            used += c.width + CELL_GAP
+            if c.key == .Name { assert c.width >= NAME_MIN }
+            if c.key == .Cpu || c.key == .Memory { figures += 1 }
+        }
+        assert used <= w && figures == 2
+        assert columns.len() == (if w >= 672.0 { 6 } else { 4 })
+    }
 }
 
 test "sorting starts with the useful end and flips on a second click" {
@@ -176,6 +192,29 @@ test "histories stay bounded and line up however long it runs" {
     assert screen(s, 1180.0, 760.0).contains("Paused")
 }
 
+test "every page keeps the other readings in view" {
+    let s = State.new(host())
+    s.receive(reading(1, .Some(41.0)))
+    s.page = .Settings
+    let text = screen(s, 1180.0, 760.0)
+    for figure in ["41.0%", "25.0%", "93.0%"] { assert text.contains(figure) }
+}
+
+test "levels start exactly at their thresholds" {
+    let cases: [(f64, Level); 4] = [(84.9, .Normal), (85.0, .High), (94.9, .High), (95.0, .Critical)]
+    for (percent, level) in cases { assert cpu_reading(reading(1, .Some(percent))).level == level }
+    assert cpu_reading(reading(1, .None)).level == .Normal
+}
+
+test "a peak is the highest reading and how long ago it was" {
+    let s = State.new(host())
+    assert peak_text(s, s.cpu).is_none()
+    for x in [5.0f64, 80.5, 12.0] { s.receive(reading(s.times.len() + 1, .Some(x))) }
+    assert peak_text(s, s.cpu) == .Some("Peak 80.5%, 2 s ago")
+    s.receive(reading(4, .Some(80.5)))
+    assert peak_text(s, s.cpu) == .Some("Peak 80.5%, just now")
+}
+
 test "rate axes step 1, 2, 5 in binary units" {
     assert nice_rate(0.0) == 10240.0
     assert nice_rate(11000.0) == 20480.0
@@ -184,12 +223,12 @@ test "rate axes step 1, 2, 5 in binary units" {
 }
 
 test "long names keep what tells them apart" {
-    assert fit_text("short", 10) == "short"
-    assert fit_text("a-very-long-name", 8) == "a-very-…"
-    assert fit_text("ééééé", 4) == "ééé…"
-    assert fit_mono("/dev/mapper/luks-0f3a", 1000.0, 14.0) == "/dev/mapper/luks-0f3a"
-    let cut = fit_mono("/dev/mapper/luks-0f3a9c71-root", 130.0, 14.0)
-    assert std.text.char_count(cut) == 14 && cut.starts_with("/dev") && cut.ends_with("-root")
+    // 10 pt text takes 5.5 pt a character.
+    assert fit("short", 61.0, 10.0) == "short"
+    assert fit("a-very-long-name", 49.0, 10.0) == "a-very-…"
+    assert fit("ééééé", 25.0, 10.0) == "ééé…"
+    assert fit_middle("/dev/mapper/luks-0f3a", 1000.0, 10.0) == "/dev/mapper/luks-0f3a"
+    assert fit_middle("/dev/mapper/luks-0f3a9c71-root", 80.0, 10.0) == "/dev…9c71-root"
 }
 
 test "the ui package's layout linter finds nothing to complain about on any page" {

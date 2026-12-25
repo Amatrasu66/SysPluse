@@ -1,0 +1,109 @@
+namespace syspulse.app
+
+/// `extra` columns give way in a narrow window, so the figures always show.
+priv struct Column { key: syspulse.core.SortKey, label: str, width: f32, right: bool = false, extra: bool = false }
+
+/// The name column takes what the others leave.
+priv const COLUMNS: [Column; 6] = [
+    Column { key: .Pid, label: "PID", width: 72.0, right: true }
+    Column { key: .Name, label: "Name", width: 0.0 }
+    Column { key: .User, label: "User", width: 112.0, extra: true }
+    Column { key: .State, label: "State", width: 96.0, extra: true }
+    Column { key: .Cpu, label: "CPU", width: 80.0, right: true }
+    Column { key: .Memory, label: "Memory", width: 104.0, right: true }
+]
+
+const CELL_GAP: f32 = 16.0
+const ROW_PAD: f32 = 12.0
+
+const NAME_MIN: f32 = 104.0
+
+/// The columns shown at table width `w`, each with its final width.
+pub fn columns_for(w: f32) -> Vec<Column> {
+    let all = 2.0 * ROW_PAD + NAME_MIN
+    for c in COLUMNS { if c.key != .Name { all += c.width + CELL_GAP } }
+    let out: Vec<Column> = []
+    let rest = w - 2.0 * ROW_PAD
+    for c in COLUMNS {
+        if c.extra && all > w { continue }
+        if c.key != .Name { rest -= c.width + CELL_GAP }
+        out.push(c.clone())
+    }
+    for c in mut out { if c.key == .Name { c.width = rest } }
+    out
+}
+
+priv fn cell(p: syspulse.core.ProcessInfo, key: syspulse.core.SortKey) -> str {
+    match key {
+        .Pid => "${p.pid}"
+        .Name => p.name.clone()
+        .User => (p.user ?? "Unknown").clone()
+        .State => syspulse.core.state_label(p.state).clone()
+        .Cpu => syspulse.core.percent_text(p.cpu)
+        .Memory => syspulse.core.bytes_text(p.memory)
+    }
+}
+
+priv fn search(mut v: ui.View<Msg>, s: State) {
+    v.row("tools", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        let st = v.style(ui.Style {
+            bg: .Some(well()), border_w: 1.0, border: .Some(outline()), radius: 6.0, pad: ui.Insets.xy(12.0, 8.0)
+            // Dimmed while it only shows its prompt.
+            color: .Some(if s.query.is_empty() { secondary() } else { text() }), caret_ink: .Some(text())
+            font: ui.Font.sized(BODY_PT, FACE)
+        })
+        v.field("search", "Search name, PID or user", s.query, ui.FieldSpec { w: .Fixed(320.0), h: .Fixed(36.0), style: st }) { move q =>
+            Msg.Query { text: move q }
+        }
+        if !s.query.is_empty() { choice(mut v, "clear", "Clear", false, .Query { text: "" }) }
+    }
+}
+
+priv fn head(mut v: ui.View<Msg>, order: syspulse.core.SortOrder, columns: Vec<Column>) {
+    v.row("head", ui.Box { h: .Fixed(36.0), gap: CELL_GAP, align: .Center, pad: ui.Insets.xy(ROW_PAD, 0.0) }) { mut v =>
+        for c in columns {
+            let on = order.key == c.key
+            let mark = if !on { "" } else if order.descending { " ↓" } else { " ↑" }
+            let st = v.style(ui.Style {
+                font: ui.Font.aligned(SMALL_PT, FACE, if c.right { .Right } else { .Left })
+                color: .Some(if on { text() } else { secondary() }), hover_color: .Some(text())
+                pad: ui.Insets.xy(0.0, 8.0), bg: .Some(ui.Color.clear())
+            })
+            v.button_box(c.label, "${c.label}$mark", .Fixed(c.width), .Fixed(36.0), st, .Sort { key: c.key })
+        }
+    }
+    let line = v.style(ui.Style { bg: .Some(ruling()) })
+    v.rect("rule", ui.Box { h: .Fixed(1.0), style: line })
+}
+
+/// Fills the page itself, so its header stays put while the rows scroll.
+pub fn processes_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, look: Look) {
+    let list = match snap.processes {
+        .Ok(l) => l
+        .Err(e) => { problem(mut v, "The process list couldn't be read from /proc.", e, look); return }
+    }
+    let order = syspulse.core.select(list.items, s.query, s.order)
+    let columns = columns_for(w)
+    search(mut v, s)
+    let table = v.style(ui.Style { bg: .Some(well()), radius: 4.0, clip_children: true })
+    v.col("table", ui.Box { h: .Fill, style: table }) { mut v =>
+        head(mut v, s.order, columns)
+        if order.is_empty() {
+            v.col("none", ui.Box { pad: ui.Insets.all(24.0) }) { mut v => v.text("text", "No process matches \"${fit(s.query, 320.0, BODY_PT)}\"", look.dim) }
+        }
+        v.scroll("rows", ui.Box { h: .Fill }) { mut v =>
+            for at in order {
+                let p = list.items[at]
+                // Keyed by PID, so a row keeps its identity when the order changes.
+                v.row_ix(p.pid, ui.Box { h: .Fixed(28.0), gap: CELL_GAP, align: .Center, pad: ui.Insets.xy(ROW_PAD, 0.0) }) { mut v =>
+                    for c in columns {
+                        let plain = c.key == .Name || c.key == .Cpu || c.key == .Memory
+                        let st = if c.right { if plain { look.num } else { look.num_dim } } else if plain { look.body } else { look.dim }
+                        v.text_box(c.label, fit(cell(p, c.key), c.width, BODY_PT), .Fixed(c.width), .Hug, st)
+                    }
+                }
+            }
+        }
+    }
+    v.text("note", "100% CPU is one logical CPU fully busy. Memory counts shared pages in every process that uses them.", look.small)
+}

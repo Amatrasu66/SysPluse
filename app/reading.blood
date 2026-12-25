@@ -1,0 +1,84 @@
+/// What each source has to say in one line, wherever it's said.
+namespace syspulse.app
+
+/// How full or busy something is, in words so colour is never the only cue.
+@derive(Copy, Eq, Show)
+pub enum Level { Normal, High, Critical }
+
+/// A headline figure. A source that couldn't be read keeps the dash and says why in `context`.
+pub struct Reading {
+    pub value: str = "—"
+    pub context: str = ""
+    pub percent: Option<f64> = .None
+    pub level: Level = .Normal
+}
+
+priv fn Reading.share(percent: Option<f64>, high: f64, critical: f64, move context: str) -> Reading {
+    let level: Level = .Normal
+    if percent is .Some(p) { level = if p >= critical { .Critical } else if p >= high { .High } else { .Normal } }
+    Reading { value: syspulse.core.percent_text(percent), context, percent, level }
+}
+
+pub fn cpu_reading(snap: syspulse.core.Snapshot) -> Reading {
+    match snap.cpu {
+        .Ok(c) => Reading.share(c.percent, 85.0, 95.0, if c.cores.len() == 1 { "1 logical CPU" } else { "${c.cores.len()} logical CPUs" })
+        .Err(e) => Reading { context: e.label() }
+    }
+}
+
+pub fn memory_reading(snap: syspulse.core.Snapshot) -> Reading {
+    match snap.memory {
+        .Ok(m) => Reading.share(.Some(syspulse.core.share(m.used, m.total)), 80.0, 92.0, "${syspulse.core.bytes_text(m.used)} of ${syspulse.core.bytes_text(m.total)}")
+        .Err(e) => Reading { context: e.label() }
+    }
+}
+
+pub fn disk_reading(d: syspulse.core.FilesystemInfo) -> Reading {
+    match d.usage {
+        .Known(c) => Reading.share(.Some(c.percent()), 80.0, 92.0, "${syspulse.core.bytes_text(c.available)} free")
+        .Remote => Reading { context: "Network mount" }
+        .Failed(e) => Reading { context: e.label() }
+    }
+}
+
+/// The root filesystem, or the first one listed when `/` isn't.
+pub fn storage_reading(snap: syspulse.core.Snapshot) -> Reading {
+    let disks = match snap.storage { .Ok(d) => d, .Err(e) => return Reading { context: e.label() } }
+    if disks.is_empty() { return Reading { context: "No disk filesystems" } }
+    let at: u64 = 0
+    for i in 0..disks.len() { if disks[i].mount.point == "/" { at = i } }
+    let r = disk_reading(disks[at])
+    r.context.push(" on ${disks[at].mount.point}")
+    r
+}
+
+/// The figure beside a page's name in the sidebar, for pages that come down to one.
+pub fn sidebar_figure(p: Page, snap: syspulse.core.Snapshot) -> str {
+    match p {
+        .Cpu => cpu_reading(snap).value
+        .Memory => memory_reading(snap).value
+        .Storage => storage_reading(snap).value
+        .Processes => match snap.processes { .Ok(l) => "${l.items.len()}", .Err(_) => "—" }
+        .Overview | .Network | .Settings => ""
+    }
+}
+
+/// "just now", "12 s ago" or "3 min ago".
+pub fn ago(seconds: u64) -> str {
+    if seconds == 0 { return "just now" }
+    if seconds < 120 { "$seconds s ago" } else { "${seconds / 60} min ago" }
+}
+
+/// The highest reading on a strip and when it was taken. `.None` before there is one.
+pub fn peak_text(s: State, h: syspulse.core.History) -> Option<str> {
+    let best: Option<(f64, f64)> = .None
+    let newest = 0.0
+    let skip = s.times.len() - h.len()
+    for i in 0..h.len() {
+        let .Some(t) = s.times.at(skip + i) else { continue }
+        newest = t
+        if h.at(i) is .Some(x) && (best is .None || best is .Some((top, _)) && x >= top) { best = .Some((x, t)) }
+    }
+    let (top, at) = best?
+    .Some("Peak ${syspulse.core.percent_text(.Some(top))}, ${ago((newest - at).to_u64())}")
+}

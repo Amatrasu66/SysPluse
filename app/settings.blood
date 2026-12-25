@@ -1,0 +1,21 @@
+namespace syspulse.app
+
+pub fn settings_page(mut v: ui.View<Msg>, s: State, w: f32, look: Look) {
+    section(mut v, "refresh", w, "Read the system every", look) { mut v =>
+        v.row("intervals", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            for n in INTERVALS {
+                choice(mut v, "every$n", if n == 1 { "1 second" } else { "$n seconds" }, s.interval_s == n, .Interval { seconds: n })
+            }
+        }
+        v.text("why", "Strips keep the last ${syspulse.core.HISTORY_CAP} readings, ${syspulse.core.HISTORY_CAP * s.interval_s / 60} minutes at this rate.", look.dim)
+    }
+    section(mut v, "about", w, "About", look) { mut v =>
+        v.col("facts", ui.Box {}) { mut v =>
+            fact(mut v, "version", "SysPulse", VERSION, look)
+            fact(mut v, "license", "License", "MIT, free to use, change and share", look)
+            fact(mut v, "blood", "Built with Blood", BLOOD_VERSION, look)
+            fact(mut v, "source", "Data source", "/proc, /sys and statvfs on this computer", look)
+            fact(mut v, "net", "Network use", "None. It writes no files either.", look)
+        }
+    }
+}

@@ -1,0 +1,41 @@
+namespace syspulse.app
+
+priv fn detail(d: syspulse.core.FilesystemInfo) -> str {
+    match d.usage {
+        .Known(c) => "${syspulse.core.bytes_text(c.used)} used of ${syspulse.core.bytes_text(c.total)}, ${syspulse.core.bytes_text(c.available)} available"
+        .Remote => "Network mount. Its size isn't queried, because an unreachable server would block the reading."
+        .Failed(e) => "${e.label()}. The size of this filesystem couldn't be read."
+    }
+}
+
+priv fn source(d: syspulse.core.FilesystemInfo, width: f32) -> str {
+    let out = "${fit_middle(d.mount.device, width - 80.0, SMALL_PT)}, ${d.mount.kind}"
+    if d.also == 1 { out.push(", mounted in 1 other place") }
+    if d.also > 1 { out.push(", mounted in ${d.also} other places") }
+    out
+}
+
+pub fn storage_page(mut v: ui.View<Msg>, snap: syspulse.core.Snapshot, w: f32, look: Look) {
+    let disks = match snap.storage {
+        .Ok(d) => d
+        .Err(e) => { problem(mut v, "Mounted filesystems couldn't be listed.", e, look); return }
+    }
+    if disks.is_empty() { v.text("none", "No disk filesystems are mounted", look.dim) }
+    let at = Columns.new(w)
+    for i in 0..disks.len() {
+        let r = disk_reading(disks[i])
+        v.row_ix(i, ui.Box { gap: COLUMN_GAP, min_h: 88.0, align: .Center }) { mut v =>
+            v.text_box("point", fit_middle(disks[i].mount.point, at.name, HEADING_PT), .Fixed(at.name), .Hug, look.heading)
+            v.col("use", ui.Box { w: .Fixed(at.strip), gap: 8.0 }) { mut v =>
+                if r.percent is .Some(_) { bar(mut v, "bar", at.strip, r.percent, r.level) }
+                v.text_box("detail", detail(disks[i]), .Fill, .Hug, look.body)
+                v.text_box("source", source(disks[i], at.strip), .Fill, .Hug, look.small)
+            }
+            v.col("figure", ui.Box { w: .Fixed(at.figure), gap: 4.0 }) { mut v =>
+                v.text("value", r.value, look.figure)
+                level_tag(mut v, r.level, look)
+            }
+        }
+    }
+    v.text("note", "Percent is used ÷ (used + available), as df reports it. Space reserved for root is in neither.", look.small)
+}

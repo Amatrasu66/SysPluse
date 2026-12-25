@@ -1,0 +1,129 @@
+/// The chart strip: traces over ruled paper, with a pen at the live edge. Samples sit where they
+/// were taken, and a gap in the data is a gap in the line.
+namespace syspulse.app
+
+/// Room at the right edge for the pen.
+priv const PEN_W: f32 = 12.0
+
+/// Every page puts a name, a strip and a figure in the same three columns.
+@derive(Copy)
+pub struct Columns { pub name: f32, pub strip: f32, pub figure: f32 }
+
+pub const COLUMN_GAP: f32 = 16.0
+
+pub fn Columns.new(w: f32) -> Columns {
+    let (name, figure): (f32, f32) = if w < 640.0 { (112.0, 128.0) } else { (176.0, 152.0) }
+    Columns { name, strip: w - name - figure - 2.0 * COLUMN_GAP, figure }
+}
+
+/// The time a strip covers, in seconds on the monotonic clock.
+@derive(Copy)
+priv struct Span { from: f64, to: f64 }
+
+/// 120 refreshes at the current interval, ending at the newest sample.
+priv fn span(times: syspulse.core.History, interval_s: u64) -> Option<Span> {
+    let i = times.len()
+    while i > 0 {
+        i -= 1
+        if times.at(i) is .Some(t) {
+            return .Some(Span { from: t - (syspulse.core.HISTORY_CAP * interval_s).to_f64(), to: t })
+        }
+    }
+    .None
+}
+
+/// Where a trace draws zero and `top`, in canvas points. A trace can run downwards.
+@derive(Copy)
+priv struct Scale { zero_y: f32, top_y: f32, top: f64 }
+
+/// Draws `h`, whose newest sample lines up with the newest of `times`, and sets the pen on it.
+priv fn trace(
+    mut c: ui.canvas.Ctx, times: syspulse.core.History, h: syspulse.core.History, over: Span, scale: Scale,
+    width: f32, line: ui.canvas.StrokeStyle,
+) {
+    let prev: Option<ui.canvas.Pt> = .None
+    let skip = times.len() - h.len()
+    for i in 0..h.len() {
+        let here: Option<ui.canvas.Pt> = .None
+        if times.at(skip + i) is .Some(t) && h.at(i) is .Some(y) {
+            if t >= over.from {
+                let fx = ((t - over.from) / (over.to - over.from)).to_f32()
+                let fy = (y / scale.top).clamp(0.0, 1.0).to_f32()
+                here = .Some(ui.canvas.Pt.new(fx * width, scale.zero_y + fy * (scale.top_y - scale.zero_y)))
+            }
+        }
+        if prev is .Some(a) && here is .Some(b) { c.line(a, b, line) }
+        prev = here
+    }
+    if prev is .Some(p) {
+        let tip = ui.canvas.Pt.new(p.x + 1.0, p.y)
+        c.tri_solid(tip, ui.canvas.Pt.new(p.x + 10.0, p.y - 5.0), ui.canvas.Pt.new(p.x + 10.0, p.y + 5.0), line.ink, 0)
+    }
+}
+
+priv fn paper(mut c: ui.canvas.Ctx, width: f32, height: f32) {
+    let rule = ui.canvas.StrokeStyle { width: 1.0, ink: ruling() }
+    for i in 1..4u64 {
+        let x = (width * i.to_f32() / 4.0).floor() + 0.5
+        c.line(ui.canvas.Pt.new(x, 0.0), ui.canvas.Pt.new(x, height), rule)
+    }
+    let y = (height / 2.0).floor() + 0.5
+    c.line(ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(width, y), rule)
+}
+
+priv const LEAD: f32 = 2.5
+priv const QUIET: f32 = 1.75
+/// Keeps a whole stroke and its pen inside the strip at both extremes.
+priv const EDGE: f32 = 6.0
+
+/// One percentage over time. The page's `lead` trace gets the accent.
+pub fn percent_strip(mut v: ui.View<Msg>, key: str, s: State, h: syspulse.core.History, size: ui.Size, lead: bool) {
+    let line = if lead { ui.canvas.StrokeStyle { width: LEAD, ink: accent() } } else { ui.canvas.StrokeStyle { width: QUIET, ink: secondary() } }
+    v.canvas_static(key, size) { mut c =>
+        paper(mut c, size.w - PEN_W, size.h)
+        if span(s.times, s.interval_s) is .Some(over) {
+            trace(mut c, s.times, h, over, Scale { zero_y: size.h - EDGE, top_y: EDGE, top: 100.0 }, size.w - PEN_W, line)
+        }
+    }
+}
+
+/// Receiving above the middle line and sending below it, on one scale so they compare.
+pub fn traffic_strip(mut v: ui.View<Msg>, key: str, s: State, n: NetHistory, size: ui.Size, lead: bool) {
+    let top = n.axis_top()
+    let mid = size.h / 2.0
+    let (received, sent) = if lead { (accent(), secondary()) } else { (secondary(), muted()) }
+    let weight = if lead { LEAD } else { QUIET }
+    v.canvas_static(key, size) { mut c =>
+        paper(mut c, size.w - PEN_W, size.h)
+        if span(s.times, s.interval_s) is .Some(over) {
+            trace(mut c, s.times, n.rx, over, Scale { zero_y: mid - 1.0, top_y: EDGE, top }, size.w - PEN_W, ui.canvas.StrokeStyle { width: weight, ink: received })
+            trace(mut c, s.times, n.tx, over, Scale { zero_y: mid + 1.0, top_y: size.h - EDGE, top }, size.w - PEN_W, ui.canvas.StrokeStyle { width: QUIET, ink: sent })
+        }
+    }
+}
+
+/// The clock under a strip: its start, its middle and its newest reading.
+pub fn time_axis(mut v: ui.View<Msg>, s: State, strip_w: f32, look: Look) {
+    let whole = syspulse.core.HISTORY_CAP * s.interval_s / 60
+    let roomy = strip_w > 240.0
+    let part = ui.Sizing.Fixed((strip_w - PEN_W) / if roomy { 3.0 } else { 2.0 })
+    v.row("time", ui.Box { w: .Fixed(strip_w), h: .Fixed(20.0), align: .Center }) { mut v =>
+        v.text_box("start", "$whole min ago", part, .Hug, look.small)
+        if roomy { v.text_box("middle", "${whole / 2} min ago", part, .Hug, look.small_center) }
+        v.text_box("end", if s.status() == .Live { "Now" } else { "Last reading" }, part, .Hug, look.small_right)
+    }
+}
+
+/// The next 1, 2 or 5 step in binary units at or above `x`, so a rate axis has readable labels.
+pub fn nice_rate(x: f64) -> f64 {
+    let unit = 1024.0
+    let step = 10.0
+    loop {
+        for m in [1.0f64, 2.0, 5.0] { if unit * step * m >= x { return unit * step * m } }
+        step *= 10.0
+        // 500 KiB is followed by 1 MiB.
+        if step >= 1000.0 { unit *= 1024.0; step = 1.0 }
+    }
+}
+
+pub fn NetHistory.axis_top(n: NetHistory) -> f64 { nice_rate(std.num.max(n.rx.peak(), n.tx.peak())) }

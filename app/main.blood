@@ -50,12 +50,19 @@ priv fn handle(mut s: State, move msg: Msg, requests: std.sync.Channel<()>, resu
     update(mut s, move msg)
 }
 
+/// The bundled font, found next to the program wherever it's started from.
+priv fn font_path() -> str needs { std.sys.Fs } {
+    let exe = std.sys.Fs.read_link("/proc/self/exe") ?? ""
+    "${exe[..(exe.rfind("/") ?? 0)]}/assets/fonts/B612-Regular.ttf"
+}
+
 /// Runs the window until it closes. Answers false when none could be opened.
 priv fn run_window(mut s: State, requests: std.sync.Channel<()>, results: std.sync.Channel<syspulse.core.Snapshot>) -> bool
-    needs { ui.WindowHost, std.sys.Clock, std.tasks.Tasks }
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Clock, std.tasks.Tasks }
 {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
+    r.font(FACE, font_path())
     let opened = false
     s.asked = requests.try_send(()).is_ok()
     loop {

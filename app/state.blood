@@ -1,7 +1,7 @@
 /// What the window knows and how messages change it. Nothing here touches the host.
 namespace syspulse.app
 
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.2.0"
 pub const BLOOD_VERSION: str = "0.0.23"
 
 /// The refresh intervals offered in Settings, in seconds.
@@ -136,6 +136,13 @@ pub fn State.interface(s: State) -> Option<syspulse.core.InterfaceMetrics> {
     .Some(net.interfaces[best?].clone())
 }
 
+/// The shown interface's rates, empty while there is none.
+pub fn State.shown_traffic(s: State) -> NetHistory {
+    let name = if s.interface() is .Some(i) { i.name } else { "" }
+    for n in s.nets { if n.name == name { return n.clone() } }
+    NetHistory { name, rx: syspulse.core.History.new(), tx: syspulse.core.History.new() }
+}
+
 /// Everything but talking to the worker, which `main` does for `.Tick` and `.Drain`.
 pub fn update(mut s: State, move msg: Msg) {
     match move msg {
@@ -157,16 +164,3 @@ pub fn update(mut s: State, move msg: Msg) {
         .Pick { name } => s.picked = .Some(name)
     }
 }
-
-/// How full or busy something is, in words so colour is never the only cue.
-@derive(Copy, Eq, Show)
-pub enum Level { Normal, High, Critical }
-
-pub fn level(percent: Option<f64>, high: f64, critical: f64) -> Level {
-    let .Some(p) = percent else { return .Normal }
-    if p >= critical { .Critical } else if p >= high { .High } else { .Normal }
-}
-
-pub fn cpu_level(p: Option<f64>) -> Level { level(p, 85.0, 95.0) }
-pub fn memory_level(p: Option<f64>) -> Level { level(p, 80.0, 92.0) }
-pub fn storage_level(p: Option<f64>) -> Level { level(p, 80.0, 92.0) }

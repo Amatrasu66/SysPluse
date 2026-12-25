@@ -1,0 +1,72 @@
+namespace syspulse.app
+
+const CORE_ROW: f32 = 28.0
+
+/// A percentage strip with its scale on the left and the latest figure on the right.
+pub fn percent_panel(mut v: ui.View<Msg>, s: State, h: syspulse.core.History, r: Reading, w: f32, height: f32, look: Look) {
+    let axis: f32 = 48.0
+    let figure = Columns.new(w).figure
+    let strip_w = w - axis - figure - 2.0 * COLUMN_GAP
+    v.col("panel", ui.Box { gap: 4.0 }) { mut v =>
+        v.row("plot", ui.Box { gap: COLUMN_GAP, h: .Fixed(height) }) { mut v =>
+            v.col("axis", ui.Box { w: .Fixed(axis), h: .Fill, justify: .SpaceBetween }) { mut v =>
+                for label in ["100%", "50%", "0%"] { v.text_box(label, label, .Fill, .Hug, look.small_right) }
+            }
+            strip_well(mut v, strip_w) { mut v =>
+                percent_strip(mut v, "trace", s, h, ui.Size { w: strip_w, h: height }, true)
+            }
+            v.col("figure", ui.Box { w: .Fixed(figure), h: .Fill, gap: 8.0, justify: .Center }) { mut v =>
+                v.text("value", r.value, look.figure)
+                level_tag(mut v, r.level, look)
+                v.text_box("peak", peak_text(s, h) ?? "Collecting history", .Fill, .Hug, look.small)
+            }
+        }
+        v.row("clock", ui.Box { pad: ui.Insets { left: axis + COLUMN_GAP, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            time_axis(mut v, s, strip_w, look)
+        }
+    }
+}
+
+priv fn cores_grid(mut v: ui.View<Msg>, cores: Vec<syspulse.core.CoreUse>, w: f32, cols: u64, look: Look) {
+    let gap = 48.0
+    let col_w = ((w - gap * (cols - 1).to_f32()) / cols.to_f32()).floor()
+    v.col("grid", ui.Box {}) { mut v =>
+        for r in 0..rows_of(cores.len(), cols) {
+            v.row_ix(r, ui.Box { gap }) { mut v =>
+                for i in r * cols..std.num.min((r + 1) * cols, cores.len()) {
+                    v.row_ix(i, ui.Box { w: .Fixed(col_w), h: .Fixed(CORE_ROW), align: .Center, gap: COLUMN_GAP }) { mut v =>
+                        v.text_box("id", "CPU ${cores[i].id}", .Fixed(64.0), .Hug, look.dim)
+                        bar(mut v, "bar", col_w - 136.0 - 2.0 * COLUMN_GAP, cores[i].percent, .Normal)
+                        v.text_box("value", syspulse.core.percent_text(cores[i].percent), .Fixed(72.0), .Hug, look.num)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn load_text(snap: syspulse.core.Snapshot) -> str {
+    match snap.system {
+        .Ok(m) => {
+            let .Some((one, five, fifteen)) = m.load else { return "Unavailable" }
+            "${syspulse.core.decimal(one, 2)} over 1 min, ${syspulse.core.decimal(five, 2)} over 5, ${syspulse.core.decimal(fifteen, 2)} over 15"
+        }
+        .Err(e) => e.label()
+    }
+}
+
+pub fn cpu_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, extra: f32, look: Look) {
+    let c = match snap.cpu {
+        .Ok(c) => c
+        .Err(e) => { problem(mut v, "CPU counters couldn't be read from /proc/stat.", e, look); return }
+    }
+    let cols: u64 = if w < 640.0 { 1 } else if w < 1400.0 { 2 } else { 4 }
+    // Rows of CPUs past the first two come out of the strip's spare height.
+    let more_rows = rows_of(c.cores.len(), cols).to_f32() - 2.0
+    percent_panel(mut v, s, s.cpu, cpu_reading(snap), w, 352.0 + std.num.max(extra - more_rows * CORE_ROW, 0.0).floor(), look)
+    section(mut v, "cores", w, "Logical CPUs", look) { mut v => cores_grid(mut v, c.cores, w, cols, look) }
+    v.col("facts", ui.Box {}) { mut v =>
+        fact(mut v, "clock", "Average clock now", if c.mhz is .Some(m) { "$m MHz" } else { "Not reported by this system" }, look)
+        fact(mut v, "load", "Load average", load_text(snap), look)
+    }
+}
