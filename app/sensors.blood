@@ -3,7 +3,7 @@ namespace syspulse.app
 priv fn sensor_row(mut v: ui.View<Msg>, i: u64, t: syspulse.core.Temperature, at: Columns, look: Look) {
     v.row_ix(i, ui.Box { gap: COLUMN_GAP, h: .Fixed(32.0), align: .Center }) { mut v =>
         v.text_box("name", fit(t.label, at.name, BODY_PT), .Fixed(at.name), .Hug, look.dim)
-        bar(mut v, "bar", at.strip, .Some(t.celsius), heat_level(t))
+        bar(mut v, look, "bar", at.strip, .Some(t.celsius), heat_level(t))
         let figure = syspulse.core.celsius_text(t.celsius)
         if t.critical is .Some(c) { figure.push(" of ${syspulse.core.decimal(c, 0)}") }
         v.text_box("value", figure, .Fixed(at.figure), .Hug, look.body)
@@ -27,13 +27,13 @@ priv fn battery_row(mut v: ui.View<Msg>, i: u64, b: syspulse.core.Battery, at: C
     v.row_ix(i, ui.Box { gap: COLUMN_GAP, min_h: 72.0, align: .Center }) { mut v =>
         v.text_box("name", fit(b.name, at.name, BODY_PT), .Fixed(at.name), .Hug, look.dim)
         v.col("use", ui.Box { w: .Fixed(at.strip), gap: 8.0 }) { mut v =>
-            bar(mut v, "bar", at.strip, .Some(b.percent), battery_level(b))
+            bar(mut v, look, "bar", at.strip, .Some(b.percent), battery_level(b))
             v.text_box("charge", charge_text(b), .Fill, .Hug, look.body)
             v.text_box("wear", wear_text(b), .Fill, .Hug, look.small)
         }
         v.col("figure", ui.Box { w: .Fixed(at.figure), gap: 4.0 }) { mut v =>
             v.text("value", syspulse.core.percent_text(.Some(b.percent)), look.figure)
-            if battery_level(b) != .Normal { tag(mut v, "level", "Low", if battery_level(b) == .High { warn() } else { bad() }, look) }
+            if battery_level(b) != .Normal { tag(mut v, "level", "Low", if battery_level(b) == .High { look.ink.warn } else { look.ink.bad }, look) }
         }
     }
 }
@@ -44,7 +44,7 @@ pub fn sensors_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot,
     if found.temperatures.is_empty() {
         v.text_box("cool", "This computer reports no temperatures. Virtual machines usually don't, and some desktops need a driver module such as nct6775.", .Fill, .Hug, look.dim)
     } else {
-        level_panel(mut v, s, s.heat, .Celsius, heat_reading(snap), w, 240.0 + extra, look)
+        level_panel(mut v, s, s.heat, .Celsius, heat_reading(snap), w, 160.0 + extra, look)
         section(mut v, "temperatures", w, "Temperatures", look) { mut v =>
             v.col("rows", ui.Box {}) { mut v => for i in 0..found.temperatures.len() { sensor_row(mut v, i, found.temperatures[i], at, look) } }
         }

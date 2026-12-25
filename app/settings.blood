@@ -1,17 +1,23 @@
 namespace syspulse.app
 
 pub fn settings_page(mut v: ui.View<Msg>, s: State, w: f32, look: Look) {
+    section(mut v, "theme", w, "Appearance", look) { mut v =>
+        v.row("themes", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            choice(mut v, look, "dark", "Dark", !s.light, .SetLight { on: false })
+            choice(mut v, look, "light", "Light", s.light, .SetLight { on: true })
+        }
+    }
     section(mut v, "refresh", w, "Read the system every", look) { mut v =>
         v.row("intervals", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             for n in syspulse.core.INTERVALS {
-                choice(mut v, "every$n", if n == 1 { "1 second" } else { "$n seconds" }, s.interval_s == n, .Interval { seconds: n })
+                choice(mut v, look, "every$n", if n == 1 { "1 second" } else { "$n seconds" }, s.interval_s == n, .Interval { seconds: n })
             }
         }
         v.text("why", "Strips keep the last ${syspulse.core.HISTORY_CAP} readings, ${syspulse.core.HISTORY_CAP * s.interval_s / 60} minutes at this rate.", look.dim)
     }
     section(mut v, "kept", w, "Remembered between runs", look) { mut v =>
-        v.text_box("what", "The refresh rate, how processes are sorted, the network interface and your alerts.", .Fill, .Hug, look.dim)
-        if s.save_failed { tag(mut v, "failed", "The last change couldn't be saved", warn(), look) }
+        v.text_box("what", "The appearance, refresh rate, how processes are sorted, the network interface and your alerts.", .Fill, .Hug, look.dim)
+        if s.save_failed { tag(mut v, "failed", "The last change couldn't be saved", look.ink.warn, look) }
         fact(mut v, "file", "Settings file", if s.settings_path is .Some(p) { p } else { "None. There is no home directory to keep it in." }, look)
     }
     section(mut v, "about", w, "About", look) { mut v =>

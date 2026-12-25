@@ -1,11 +1,8 @@
-/// The chart strip: traces over ruled paper, with a pen at the live edge. Samples sit where they
-/// were taken, and a gap in the data is a gap in the line.
+/// Readings over time: strips and heat bands on one clock. Samples sit where they were taken, and a
+/// gap in the data is a gap in the drawing.
 namespace syspulse.app
 
-/// Room at the right edge for the pen.
-const PEN_W: f32 = 12.0
-
-/// Every page puts a name, a strip and a figure in the same three columns.
+/// Detail pages put a name, a strip and a figure in the same three columns.
 @derive(Copy)
 pub struct Columns { pub name: f32, pub strip: f32, pub figure: f32 }
 
@@ -20,61 +17,74 @@ pub fn Columns.new(w: f32) -> Columns {
 @derive(Copy)
 priv struct Span { from: f64, to: f64 }
 
-/// 120 refreshes at the current interval, ending at the newest sample.
+/// Readings a strip has room for. It starts short, so the first minutes don't draw as a sliver.
+priv fn shown_readings(times: syspulse.core.History) -> u64 {
+    let n = times.len()
+    if n <= 30 { 30 } else if n <= 60 { 60 } else { syspulse.core.HISTORY_CAP }
+}
+
+/// The stretch of time on show, ending at the newest sample.
 priv fn span(times: syspulse.core.History, interval_s: u64) -> Option<Span> {
     let i = times.len()
     while i > 0 {
         i -= 1
         if times.at(i) is .Some(t) {
-            return .Some(Span { from: t - (syspulse.core.HISTORY_CAP * interval_s).to_f64(), to: t })
+            return .Some(Span { from: t - (shown_readings(times) * interval_s).to_f64(), to: t })
         }
     }
     .None
 }
 
+priv fn Span.x(over: Span, t: f64, width: f32) -> f32 { ((t - over.from) / (over.to - over.from)).to_f32() * width }
+
 /// Where a trace draws zero and `top`, in canvas points. A trace can run downwards.
 @derive(Copy)
 priv struct Scale { zero_y: f32, top_y: f32, top: f64 }
 
-/// Draws `h`, whose newest sample lines up with the newest of `times`, and sets the pen on it.
-priv fn trace(
-    mut c: ui.canvas.Ctx, times: syspulse.core.History, h: syspulse.core.History, over: Span, scale: Scale,
-    width: f32, line: ui.canvas.StrokeStyle,
-) {
-    let prev: Option<ui.canvas.Pt> = .None
+/// The points of `h` inside `over`, with `.None` where nothing was recorded.
+priv fn points(times: syspulse.core.History, h: syspulse.core.History, over: Span, scale: Scale, width: f32) -> Vec<Option<ui.canvas.Pt>> {
+    let out: Vec<Option<ui.canvas.Pt>> = []
     let skip = times.len() - h.len()
     for i in 0..h.len() {
         let here: Option<ui.canvas.Pt> = .None
         if times.at(skip + i) is .Some(t) && h.at(i) is .Some(y) {
-            if t >= over.from {
-                let fx = ((t - over.from) / (over.to - over.from)).to_f32()
-                let fy = (y / scale.top).clamp(0.0, 1.0).to_f32()
-                here = .Some(ui.canvas.Pt.new(fx * width, scale.zero_y + fy * (scale.top_y - scale.zero_y)))
+            let fy = (y / scale.top).clamp(0.0, 1.0).to_f32()
+            if t >= over.from { here = .Some(ui.canvas.Pt.new(over.x(t, width), scale.zero_y + fy * (scale.top_y - scale.zero_y))) }
+        }
+        out.push(here)
+    }
+    out
+}
+
+/// How a trace is drawn: its line and the area between it and zero.
+@derive(Copy)
+priv struct Pen { width: f32, line: ui.Color, area: ui.Color }
+
+/// Segments one canvas can fill, at two triangles each.
+priv const FILL_RUN: u64 = 60
+
+priv fn trace(mut v: ui.View<Msg>, key: str, at: Vec<Option<ui.canvas.Pt>>, zero_y: f32, size: ui.Size, pen: Pen) {
+    for part in 0..rows_of(syspulse.core.HISTORY_CAP, FILL_RUN) {
+        v.canvas_static("$key$part", size) { mut c =>
+            for i in std.num.max(part * FILL_RUN, 1)..std.num.min((part + 1) * FILL_RUN, at.len()) {
+                if at[i - 1] is .Some(a) && at[i] is .Some(b) {
+                    let (low_a, low_b) = (ui.canvas.Pt.new(a.x, zero_y), ui.canvas.Pt.new(b.x, zero_y))
+                    let sharp = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+                    c.tri_solid(a, b, low_b, pen.area, sharp)
+                    c.tri_solid(a, low_b, low_a, pen.area, sharp)
+                }
             }
         }
-        if prev is .Some(a) && here is .Some(b) { c.line(a, b, line) }
-        prev = here
     }
-    if prev is .Some(p) {
-        let tip = ui.canvas.Pt.new(p.x + 1.0, p.y)
-        c.tri_solid(tip, ui.canvas.Pt.new(p.x + 10.0, p.y - 5.0), ui.canvas.Pt.new(p.x + 10.0, p.y + 5.0), line.ink, 0)
+    v.canvas_static(key, size) { mut c =>
+        for i in 1..at.len() {
+            if at[i - 1] is .Some(a) && at[i] is .Some(b) { c.line(a, b, ui.canvas.StrokeStyle { width: pen.width, ink: pen.line, caps: ui.CAP_ROUND }) }
+        }
     }
 }
 
-priv fn paper(mut c: ui.canvas.Ctx, width: f32, height: f32) {
-    let rule = ui.canvas.StrokeStyle { width: 1.0, ink: ruling() }
-    for i in 1..4u64 {
-        let x = (width * i.to_f32() / 4.0).floor() + 0.5
-        c.line(ui.canvas.Pt.new(x, 0.0), ui.canvas.Pt.new(x, height), rule)
-    }
-    let y = (height / 2.0).floor() + 0.5
-    c.line(ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(width, y), rule)
-}
-
-priv const LEAD: f32 = 2.5
-priv const QUIET: f32 = 1.75
-/// Keeps a whole stroke and its pen inside the strip at both extremes.
-priv const EDGE: f32 = 6.0
+/// Keeps a whole stroke inside the strip at both extremes.
+priv const EDGE: f32 = 4.0
 
 /// The reading under the pointer, as its place in `State.times`.
 pub fn State.pointed(s: State) -> Option<u64> {
@@ -92,90 +102,149 @@ pub fn State.pointed(s: State) -> Option<u64> {
     if off > s.interval_s.to_f64() * 1.5 { .None } else { .Some(at) }
 }
 
-/// Where the pointed-at reading sits across a trace `width` wide.
+/// Where the pointed-at reading sits across a strip `width` wide.
 priv fn State.cursor_x(s: State, width: f32) -> Option<f32> {
     let over = span(s.times, s.interval_s)?
     let t = s.times.at(s.pointed()?)?
-    .Some(((t - over.from) / (over.to - over.from)).to_f32() * width)
+    .Some(over.x(t, width))
 }
 
-/// The value of `h` under the pointer. Histories line up at their newest end.
-priv fn State.value_at(s: State, h: syspulse.core.History) -> Option<f64> {
-    let at = s.pointed()?
+/// How long before the newest reading the pointed-at one was taken.
+pub fn State.pointed_ago(s: State) -> Option<str> {
+    let over = span(s.times, s.interval_s)?
+    let t = s.times.at(s.pointed()?)?
+    .Some(ago((over.to - t + 0.5).to_u64()))
+}
+
+/// The figure to write beside a strip: the one under the pointer, or `now`. Written there rather
+/// than over the strip, so it never hides what is being read.
+pub fn State.shown(s: State, h: syspulse.core.History, now: Option<f64>) -> Option<f64> {
+    let .Some(at) = s.pointed() else { return now }
+    // Histories line up at their newest end.
     let skip = s.times.len() - h.len()
     if at < skip { .None } else { h.at(at - skip) }
 }
 
-priv const READOUT_LINE: f32 = 20.0
+/// A line through every lane at the moment being read.
+priv fn cursor(mut v: ui.View<Msg>, s: State, size: ui.Size, look: Look) {
+    let .Some(x) = s.cursor_x(size.w) else { return }
+    let at = std.num.min(x, size.w - 2.0)
+    v.canvas_static("cursor", size) { mut c =>
+        // Edged with the page's colour, so it shows on idle and busy bands alike.
+        for (width, ink) in [(4.0f32, look.ink.panel), (1.5, look.ink.text)] {
+            c.line(ui.canvas.Pt.new(at, 0.0), ui.canvas.Pt.new(at, size.h), ui.canvas.StrokeStyle { width, ink })
+        }
+    }
+}
 
-/// One canvas with the pointer's rule across it and the values there written beside it.
-priv fn lane(mut v: ui.View<Msg>, key: str, s: State, size: ui.Size, values: Vec<str>, readout_w: f32, paint: |mut ui.canvas.Ctx| -> ()) {
-    let width = size.w - PEN_W
-    let cursor = s.cursor_x(width)
-    v.stack(key, ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
-        v.canvas_static("trace", size) { mut c =>
-            paper(mut c, width, size.h)
-            if cursor is .Some(x) { c.line(ui.canvas.Pt.new(x, 0.0), ui.canvas.Pt.new(x, size.h), ui.canvas.StrokeStyle { width: 1.0, ink: muted() }) }
-            paint(mut c)
+priv fn paper(mut v: ui.View<Msg>, size: ui.Size, look: Look) {
+    let rule = ui.canvas.StrokeStyle { width: 1.0, ink: look.ink.ruling }
+    v.canvas_static("paper", size) { mut c =>
+        for i in 1..4u64 {
+            let x = (size.w * i.to_f32() / 4.0).floor() + 0.5
+            c.line(ui.canvas.Pt.new(x, 0.0), ui.canvas.Pt.new(x, size.h), rule)
         }
-        let .Some(x) = cursor else { return }
-        // On the side with more room, so it never covers the edge or runs past it.
-        let left = if x > size.w / 2.0 { x - readout_w - 8.0 } else { x + 8.0 }
-        v.col("readout", ui.Box { h: .Fill, justify: .Center, pad: ui.Insets { left: std.num.max(left, 0.0), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            let box = v.style(ui.Style { bg: .Some(raised()), radius: 4.0 })
-            let words = v.style(ui.Style { font: ui.Font.aligned(SMALL_PT, FACE, .Center), color: .Some(text()) })
-            v.col("box", ui.Box { w: .Fixed(readout_w), pad: ui.Insets.xy(4.0, 4.0), style: box }) { mut v =>
-                for i in 0..values.len() {
-                    v.row_ix(i, ui.Box { h: .Fixed(READOUT_LINE), align: .Center }) { mut v => v.text_box("value", values[i], .Fill, .Hug, words) }
-                }
-            }
-        }
+        let y = (size.h / 2.0).floor() + 0.5
+        c.line(ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(size.w, y), rule)
     }
 }
 
 /// One figure over time, on a scale from 0 to 100. The page's `lead` trace gets the accent.
-pub fn level_strip(mut v: ui.View<Msg>, key: str, s: State, h: syspulse.core.History, u: Unit, size: ui.Size, lead: bool) {
-    let line = if lead { ui.canvas.StrokeStyle { width: LEAD, ink: accent() } } else { ui.canvas.StrokeStyle { width: QUIET, ink: secondary() } }
-    lane(mut v, key, s, size, [u.text(s.value_at(h))], 72.0) { mut c =>
+pub fn level_strip(mut v: ui.View<Msg>, key: str, s: State, h: syspulse.core.History, size: ui.Size, lead: bool, look: Look) {
+    let pen = if lead { Pen { width: 2.0, line: look.ink.accent, area: look.ink.glow } } else { Pen { width: 1.5, line: look.ink.secondary, area: look.ink.shade } }
+    v.stack(key, ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
+        paper(mut v, size, look)
         if span(s.times, s.interval_s) is .Some(over) {
-            trace(mut c, s.times, h, over, Scale { zero_y: size.h - EDGE, top_y: EDGE, top: 100.0 }, size.w - PEN_W, line)
+            trace(mut v, "trace", points(s.times, h, over, Scale { zero_y: size.h, top_y: EDGE, top: 100.0 }, size.w), size.h, size, pen)
         }
+        cursor(mut v, s, size, look)
     }
 }
 
-/// `into` above the middle line and `out` below it, on one scale so they compare. `up` and `down`
-/// name them for the readout.
-pub fn flow_strip(mut v: ui.View<Msg>, key: str, s: State, n: Flow, up: str, down: str, size: ui.Size, lead: bool) {
+/// `into` above the middle line and `out` below it, on one scale so they compare.
+pub fn flow_strip(mut v: ui.View<Msg>, key: str, s: State, n: Flow, size: ui.Size, lead: bool, look: Look) {
     let top = n.axis_top()
-    let mid = size.h / 2.0
-    let (received, sent) = if lead { (accent(), secondary()) } else { (secondary(), muted()) }
-    let weight = if lead { LEAD } else { QUIET }
-    let values: Vec<str> = ["$up ${syspulse.core.rate_text(s.value_at(n.into))}", "$down ${syspulse.core.rate_text(s.value_at(n.out))}"]
-    lane(mut v, key, s, size, values, 152.0) { mut c =>
+    let mid = (size.h / 2.0).floor()
+    let quiet = Pen { width: 1.5, line: look.ink.muted, area: look.ink.shade }
+    let first = if lead { Pen { width: 2.0, line: look.ink.accent, area: look.ink.glow } } else { Pen { width: 1.5, line: look.ink.secondary, area: look.ink.shade } }
+    v.stack(key, ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
+        paper(mut v, size, look)
         if span(s.times, s.interval_s) is .Some(over) {
-            trace(mut c, s.times, n.into, over, Scale { zero_y: mid - 1.0, top_y: EDGE, top }, size.w - PEN_W, ui.canvas.StrokeStyle { width: weight, ink: received })
-            trace(mut c, s.times, n.out, over, Scale { zero_y: mid + 1.0, top_y: size.h - EDGE, top }, size.w - PEN_W, ui.canvas.StrokeStyle { width: QUIET, ink: sent })
+            trace(mut v, "into", points(s.times, n.into, over, Scale { zero_y: mid, top_y: EDGE, top }, size.w), mid, size, first)
+            trace(mut v, "out", points(s.times, n.out, over, Scale { zero_y: mid + 1.0, top_y: size.h - EDGE, top }, size.w), mid + 1.0, size, quiet)
         }
+        cursor(mut v, s, size, look)
     }
 }
+
+/// One logical CPU's past as a band that heats up. Each reading colours the time since the one
+/// before it. Where nothing was recorded the surface shows through.
+pub fn heat_band(mut v: ui.View<Msg>, at: u64, s: State, h: syspulse.core.History, size: ui.Size, look: Look) {
+    v.stack("band$at", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
+        let .Some(over) = span(s.times, s.interval_s) else { return }
+        v.canvas_static("heat", size) { mut c =>
+            let skip = s.times.len() - h.len()
+            // Equal neighbours become one stroke, so an idle CPU costs almost nothing to draw.
+            let run: Option<(f32, f32, u64)> = .None
+            for i in 0..h.len() {
+                let next: Option<(f32, f32, u64)> = .None
+                if s.times.at(skip + i) is .Some(t) && h.at(i) is .Some(p) && t > over.from {
+                    let since = t - s.interval_s.to_f64() * 1.5
+                    if skip + i > 0 && s.times.at(skip + i - 1) is .Some(before) { since = std.num.max(since, before) }
+                    next = .Some((std.num.max(over.x(since, size.w), 0.0), over.x(t, size.w), heat_step(p)))
+                }
+                if run is .Some((from, to, step)) {
+                    if next is .Some((a, b, level)) && level == step && a - to < 1.0 { run = .Some((from, b, step)); continue }
+                    heat_run(mut c, from, to, look.ink.heat_at(step), size)
+                }
+                run = next
+            }
+            if run is .Some((from, to, step)) { heat_run(mut c, from, to, look.ink.heat_at(step), size) }
+        }
+        cursor(mut v, s, size, look)
+    }
+}
+
+priv fn heat_run(mut c: ui.canvas.Ctx, from: f32, to: f32, color: ui.Color, size: ui.Size) {
+    // Whole points, so neighbours meet without a seam.
+    let (a, b) = (from.floor(), std.num.min(to.floor() + 1.0, size.w))
+    c.line(ui.canvas.Pt.new(a, size.h / 2.0), ui.canvas.Pt.new(b, size.h / 2.0), ui.canvas.StrokeStyle { width: size.h, ink: color })
+}
+
+/// What the colours of a heat band mean.
+pub fn heat_key(mut v: ui.View<Msg>, look: Look) {
+    v.row("heat_key", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        v.text("idle", "Idle", look.small)
+        let frame = v.style(ui.Style { radius: 3.0, clip_children: true })
+        v.row("steps", ui.Box { w: .Hug, h: .Fixed(8.0), style: frame }) { mut v =>
+            for i in 0..5u64 {
+                let st = v.style(ui.Style { bg: .Some(look.ink.heat_at(i * HEAT_STEPS / 4)) })
+                v.row_ix(i, ui.Box { w: .Fixed(12.0), h: .Fixed(8.0), style: st }) { _ => }
+            }
+        }
+        v.text("busy", "Busy", look.small)
+    }
+}
+
+priv fn back(seconds: u64) -> str { if seconds % 60 == 0 { "${seconds / 60} min ago" } else { "$seconds s ago" } }
 
 /// The clock under a strip: its start, its middle and its newest reading, or the time under the
 /// pointer.
 pub fn time_axis(mut v: ui.View<Msg>, s: State, strip_w: f32, look: Look) {
-    if s.cursor_x(strip_w - PEN_W) is .Some(x) && s.pointed() is .Some(at) && s.times.at(at) is .Some(t) && span(s.times, s.interval_s) is .Some(over) {
+    if s.cursor_x(strip_w) is .Some(x) && s.pointed_ago() is .Some(when) {
         let label_w: f32 = 96.0
         v.row("time", ui.Box { w: .Fixed(strip_w), h: .Fixed(20.0), align: .Center }) { mut v =>
             v.spacer("before", .Fixed((x - label_w / 2.0).clamp(0.0, strip_w - label_w)), .Fill)
-            v.text_box("at", ago((over.to - t + 0.5).to_u64()), .Fixed(label_w), .Hug, look.small_center)
+            v.text_box("at", when, .Fixed(label_w), .Hug, look.small_center)
         }
         return
     }
-    let whole = syspulse.core.HISTORY_CAP * s.interval_s / 60
+    let whole = shown_readings(s.times) * s.interval_s
     let roomy = strip_w > 240.0
-    let part = ui.Sizing.Fixed((strip_w - PEN_W) / if roomy { 3.0 } else { 2.0 })
+    let part = ui.Sizing.Fixed(strip_w / if roomy { 3.0 } else { 2.0 })
     v.row("time", ui.Box { w: .Fixed(strip_w), h: .Fixed(20.0), align: .Center }) { mut v =>
-        v.text_box("start", "$whole min ago", part, .Hug, look.small)
-        if roomy { v.text_box("middle", "${whole / 2} min ago", part, .Hug, look.small_center) }
+        v.text_box("start", back(whole), part, .Hug, look.small)
+        if roomy { v.text_box("middle", back(whole / 2), part, .Hug, look.small_center) }
         v.text_box("end", if s.status() == .Live { "Now" } else { "Last reading" }, part, .Hug, look.small_right)
     }
 }

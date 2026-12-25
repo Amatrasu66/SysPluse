@@ -1,38 +1,48 @@
 namespace syspulse.app
 
-pub fn swap_text(m: syspulse.core.MemoryMetrics) -> str {
+priv fn swap_text(m: syspulse.core.MemoryMetrics) -> str {
     if m.swap_total == 0 { return "None configured" }
     "${syspulse.core.bytes_text(m.swap_used)} of ${syspulse.core.bytes_text(m.swap_total)}"
 }
 
-priv fn part(mut v: ui.View<Msg>, label: str, value: str, color: Option<ui.Color>, look: Look) {
-    v.row(label, ui.Box { gap: 12.0, align: .Center, h: .Fixed(28.0) }) { mut v =>
-        let st = v.style(ui.Style { bg: color, radius: 2.0, border_w: 1.0, border: if color is .Some(_) { .Some(muted()) } else { .None } })
-        v.rect("mark", ui.Box { w: .Fixed(12.0), h: .Fixed(12.0), style: st })
-        v.text_box("label", label, .Fill, .Hug, look.dim)
-        v.text("value", value, look.body)
+priv fn part(mut v: ui.View<Msg>, label: str, value: str, color: Option<ui.Color>, w: f32, look: Look) {
+    v.col(label, ui.Box { w: .Fixed(w), gap: 4.0 }) { mut v =>
+        v.row("name", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            if color is .Some(c) {
+                let st = v.style(ui.Style { bg: .Some(c), radius: 3.0 })
+                v.rect("mark", ui.Box { w: .Fixed(12.0), h: .Fixed(12.0), style: st })
+            }
+            v.text("label", label, look.dim)
+        }
+        v.text("value", value, look.rate)
     }
 }
 
 /// Used, reclaimable and untouched memory as one bar with a key. The three add up to the total.
-pub fn memory_breakdown(mut v: ui.View<Msg>, m: syspulse.core.MemoryMetrics, width: f32, look: Look) {
+priv fn breakdown(mut v: ui.View<Msg>, m: syspulse.core.MemoryMetrics, width: f32, look: Look) {
     // What is available beyond plainly free pages is what the kernel can take back.
     let reclaimable = if m.available > m.free { m.available - m.free } else { 0 }
     let free = m.total - std.num.min(m.total, m.used + reclaimable)
-    v.col("breakdown", ui.Box { gap: 4.0 }) { mut v =>
-        let track = v.style(ui.Style { bg: .Some(well()), radius: 3.0, clip_children: true })
-        v.row("bar", ui.Box { w: .Fixed(width), h: .Fixed(20.0), gap: 2.0, style: track }) { mut v =>
-            for (key, amount, color) in [("used", m.used, text()), ("reclaimable", reclaimable, muted())] {
-                let w = width * (syspulse.core.share(amount, m.total) / 100.0).to_f32()
-                let st = v.style(ui.Style { bg: .Some(color) })
-                if w > 0.5 { v.rect(key, ui.Box { w: .Fixed(w), h: .Fill, style: st }) }
-            }
+    let track = v.style(ui.Style { bg: .Some(look.ink.shade), radius: 8.0, clip_children: true })
+    v.row("bar", ui.Box { w: .Fixed(width), h: .Fixed(48.0), gap: 2.0, style: track }) { mut v =>
+        for (key, amount, color) in [("used", m.used, look.ink.accent), ("reclaimable", reclaimable, look.ink.muted)] {
+            let w = width * (syspulse.core.share(amount, m.total) / 100.0).to_f32()
+            let st = v.style(ui.Style { bg: .Some(color) })
+            if w > 0.5 { v.rect(key, ui.Box { w: .Fixed(w), h: .Fill, style: st }) }
         }
-        v.col("key", ui.Box {}) { mut v =>
-            part(mut v, "Used", syspulse.core.bytes_text(m.used), .Some(text()), look)
-            part(mut v, "Reclaimable cache", syspulse.core.bytes_text(reclaimable), .Some(muted()), look)
-            part(mut v, "Free", syspulse.core.bytes_text(free), .Some(well()), look)
-            part(mut v, "Swap", swap_text(m), .None, look)
+    }
+    let per_row: u64 = if width < 640.0 { 2 } else { 4 }
+    let cell = ((width - 16.0 * (per_row - 1).to_f32()) / per_row.to_f32()).floor()
+    let parts: Vec<(str, str, Option<ui.Color>)> = [
+        ("Used", syspulse.core.bytes_text(m.used), .Some(look.ink.accent)), ("Reclaimable cache", syspulse.core.bytes_text(reclaimable), .Some(look.ink.muted))
+        ("Free", syspulse.core.bytes_text(free), .Some(look.ink.shade)), ("Swap", swap_text(m), .None)
+    ]
+    for r in 0..rows_of(parts.len(), per_row) {
+        v.row_ix(r, ui.Box { gap: 16.0 }) { mut v =>
+            for i in r * per_row..std.num.min((r + 1) * per_row, parts.len()) {
+                let (label, value, color) = parts[i]
+                part(mut v, label, value, color, cell, look)
+            }
         }
     }
 }
@@ -44,8 +54,20 @@ priv fn method(m: syspulse.core.MemoryMetrics) -> str {
     "Used is total minus available. Available is the kernel's own estimate (MemAvailable) of what programs can still claim without swapping, so file cache it can give back isn't counted as used."
 }
 
-priv fn split(mut v: ui.View<Msg>, m: syspulse.core.MemoryMetrics, w: f32, look: Look) {
-    section(mut v, "split", w, "Where it goes", look) { mut v => memory_breakdown(mut v, m, w, look) }
+priv fn holders(mut v: ui.View<Msg>, snap: syspulse.core.Snapshot, m: syspulse.core.MemoryMetrics, w: f32, look: Look) {
+    section(mut v, "holders", w, "Holding the most", look) { mut v =>
+        let list = match snap.processes {
+            .Ok(l) => l
+            .Err(e) => { problem(mut v, "The process list couldn't be read from /proc.", e, look); return }
+        }
+        let order = syspulse.core.select(list.items, "", syspulse.core.SortOrder { key: .Memory, descending: true })
+        let rows: Vec<(str, str, str)> = []
+        for i in 0..std.num.min(order.len(), 6) {
+            let p = list.items[order[i]]
+            rows.push((p.name.clone(), syspulse.core.bytes_text(p.memory), syspulse.core.percent_text(.Some(syspulse.core.share(p.memory, m.total)))))
+        }
+        program_rows(mut v, rows, ("Memory", "Of total"), w, look)
+    }
 }
 
 priv fn counting(mut v: ui.View<Msg>, m: syspulse.core.MemoryMetrics, w: f32, look: Look) {
@@ -63,16 +85,16 @@ pub fn memory_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, 
         .Ok(m) => m
         .Err(e) => { problem(mut v, "Memory figures couldn't be read from /proc/meminfo.", e, look); return }
     }
-    level_panel(mut v, s, s.memory, .Percent, memory_reading(snap), w, 352.0 + extra, look)
-    let gap = 48.0
-    let half = if w < 640.0 { w } else { ((w - gap) / 2.0).floor() }
-    if half == w {
-        split(mut v, m, half, look)
+    v.col("breakdown", ui.Box { gap: 16.0 }) { mut v => breakdown(mut v, m, w, look) }
+    level_panel(mut v, s, s.memory, .Percent, memory_reading(snap), w, 168.0 + extra, look)
+    if w < 640.0 {
+        holders(mut v, snap, m, w, look)
+        counting(mut v, m, w, look)
+        return
+    }
+    let half = ((w - 48.0) / 2.0).floor()
+    v.row("detail", ui.Box { gap: 48.0 }) { mut v =>
+        holders(mut v, snap, m, half, look)
         counting(mut v, m, half, look)
-    } else {
-        v.row("detail", ui.Box { gap }) { mut v =>
-            split(mut v, m, half, look)
-            counting(mut v, m, half, look)
-        }
     }
 }

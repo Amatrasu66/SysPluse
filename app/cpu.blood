@@ -1,22 +1,35 @@
 namespace syspulse.app
 
-const CORE_ROW: f32 = 28.0
-
-priv fn cores_grid(mut v: ui.View<Msg>, cores: Vec<syspulse.core.CoreUse>, w: f32, cols: u64, look: Look) {
-    let gap = 48.0
-    let col_w = ((w - gap * (cols - 1).to_f32()) / cols.to_f32()).floor()
-    v.col("grid", ui.Box {}) { mut v =>
-        for r in 0..rows_of(cores.len(), cols) {
-            v.row_ix(r, ui.Box { gap }) { mut v =>
-                for i in r * cols..std.num.min((r + 1) * cols, cores.len()) {
-                    v.row_ix(i, ui.Box { w: .Fixed(col_w), h: .Fixed(CORE_ROW), align: .Center, gap: COLUMN_GAP }) { mut v =>
-                        v.text_box("id", "CPU ${cores[i].id}", .Fixed(64.0), .Hug, look.dim)
-                        bar(mut v, "bar", col_w - 136.0 - 2.0 * COLUMN_GAP, cores[i].percent, .Normal)
-                        v.text_box("value", syspulse.core.percent_text(cores[i].percent), .Fixed(72.0), .Hug, look.num)
-                    }
-                }
+/// Each logical CPU's past, with its name and its figure in line.
+priv fn cores(mut v: ui.View<Msg>, s: State, now: Vec<syspulse.core.CoreUse>, w: f32, band: f32, look: Look) {
+    // The columns of the strip above, so both share a clock.
+    let (name_w, figure_w) = (AXIS_W, Columns.new(w).figure)
+    let map_w = w - name_w - figure_w - 2.0 * COLUMN_GAP
+    v.row("map", ui.Box { gap: COLUMN_GAP }) { mut v =>
+        v.col("names", ui.Box { w: .Fixed(name_w), gap: 2.0 }) { mut v =>
+            for i in 0..now.len() {
+                v.row_ix(i, ui.Box { h: .Fixed(band), align: .Center }) { mut v => v.text_box("id", "CPU ${now[i].id}", .Fill, .Hug, look.dim) }
             }
         }
+        strip_well(mut v, look, map_w) { mut v =>
+            v.col("bands", ui.Box { gap: 2.0 }) { mut v =>
+                for i in 0..s.cores.len() { heat_band(mut v, i, s, s.cores[i].busy, ui.Size { w: map_w, h: band }, look) }
+            }
+        }
+        v.col("figures", ui.Box { w: .Fixed(figure_w), gap: 2.0 }) { mut v =>
+            for i in 0..std.num.min(now.len(), s.cores.len()) {
+                let p = s.shown(s.cores[i].busy, now[i].percent)
+                v.row_ix(i, ui.Box { h: .Fixed(band), align: .Center }) { mut v => v.text_box("value", syspulse.core.percent_text(p), .Fill, .Hug, look.body) }
+            }
+        }
+    }
+    v.row("clock", ui.Box { gap: COLUMN_GAP }) { mut v =>
+        v.spacer("before", .Fixed(name_w), .Fixed(1.0))
+        time_axis(mut v, s, map_w, look)
+    }
+    v.row("key", ui.Box { gap: COLUMN_GAP }) { mut v =>
+        v.spacer("before", .Fixed(name_w), .Fixed(1.0))
+        heat_key(mut v, look)
     }
 }
 
@@ -35,11 +48,11 @@ pub fn cpu_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: 
         .Ok(c) => c
         .Err(e) => { problem(mut v, "CPU counters couldn't be read from /proc/stat.", e, look); return }
     }
-    let cols: u64 = if w < 640.0 { 1 } else if w < 1400.0 { 2 } else { 4 }
-    // Rows of CPUs past the first two come out of the strip's spare height.
-    let more_rows = rows_of(c.cores.len(), cols).to_f32() - 2.0
-    level_panel(mut v, s, s.cpu, .Percent, cpu_reading(snap), w, 352.0 + std.num.max(extra - more_rows * CORE_ROW, 0.0).floor(), look)
-    section(mut v, "cores", w, "Logical CPUs", look) { mut v => cores_grid(mut v, c.cores, w, cols, look) }
+    let n = std.num.max(c.cores.len(), 1).to_f32()
+    // Bands share the page's height while they stay easy to read; a computer with many scrolls.
+    let band = ((232.0 + extra * 0.7) / n - 2.0).floor().clamp(24.0, 72.0)
+    level_panel(mut v, s, s.cpu, .Percent, cpu_reading(snap), w, 136.0 + (extra * 0.3).floor(), look)
+    section(mut v, "cores", w, "Each logical CPU", look) { mut v => cores(mut v, s, c.cores, w, band, look) }
     v.col("facts", ui.Box {}) { mut v =>
         fact(mut v, "clock", "Average clock now", if c.mhz is .Some(m) { "$m MHz" } else { "Not reported by this system" }, look)
         fact(mut v, "load", "Load average", load_text(snap), look)

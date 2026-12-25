@@ -5,7 +5,7 @@ priv fn busy_method(g: syspulse.core.Gpu) -> str {
     if g.source == .Driver { return "The driver reports how busy the whole card is." }
     if g.busy.is_none() {
         let driver = if g.driver.is_empty() { "This card's driver" } else { "The ${g.driver} driver" }
-        return "$driver has no figure for the whole card, and no program you can inspect has reported its graphics time. The clock above still shows whether the card is awake."
+        return "$driver has no figure for the whole card, and no program you can inspect has reported its graphics time. The clock still shows whether the card is awake."
     }
     "Added up from the time each program's work kept the busiest engine going. Programs of other users aren't included."
 }
@@ -17,6 +17,16 @@ priv fn clock_text(g: syspulse.core.Gpu) -> str {
     out
 }
 
+priv fn card_facts(mut v: ui.View<Msg>, g: syspulse.core.Gpu, look: Look) {
+    v.col("facts", ui.Box {}) { mut v =>
+        fact(mut v, "driver", "Driver", if g.driver.is_empty() { "Unknown" } else { g.driver }, look)
+        fact(mut v, "clock", "Clock now", clock_text(g), look)
+        if g.memory_used is .Some(used) && g.memory_total is .Some(total) {
+            fact(mut v, "memory", "Graphics memory", "${syspulse.core.bytes_text(used)} of ${syspulse.core.bytes_text(total)}", look)
+        }
+    }
+}
+
 pub fn gpu_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, extra: f32, look: Look) {
     let .Some(g) = s.gpu() else {
         v.text_box("none", "No graphics card was found under /sys/class/drm", .Fill, .Hug, look.dim)
@@ -25,16 +35,17 @@ pub fn gpu_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: 
     if snap.gpus.len() > 1 {
         let names: Vec<(str, str)> = []
         for card in snap.gpus { names.push((card.slot.clone(), card.name.clone())) }
-        picker(mut v, names, g.slot, w, 300.0) { slot => .PickGpu { slot: slot.clone() } }
+        picker(mut v, look, names, g.slot, w, 300.0) { slot => .PickGpu { slot: slot.clone() } }
     }
-    level_panel(mut v, s, s.gpu_history(g.slot), .Percent, gpu_reading(g), w, 300.0 + extra, look)
-    v.col("facts", ui.Box {}) { mut v =>
-        fact(mut v, "driver", "Driver", if g.driver.is_empty() { "Unknown" } else { g.driver }, look)
-        fact(mut v, "clock", "Clock now", clock_text(g), look)
-        if g.memory_used is .Some(used) && g.memory_total is .Some(total) {
-            fact(mut v, "memory", "Graphics memory", "${syspulse.core.bytes_text(used)} of ${syspulse.core.bytes_text(total)}", look)
-        }
+    let past = s.gpu_history(g.slot)
+    if peak_text(s, past, .Percent) is .None {
+        // Nothing to draw, so the page says why where the strip would be.
+        v.text_box("note", busy_method(g), .Fill, .Hug, look.body)
+        card_facts(mut v, g, look)
+        return
     }
+    level_panel(mut v, s, past, .Percent, gpu_reading(g), w, 240.0 + extra, look)
+    card_facts(mut v, g, look)
     if snap.processes is .Ok(list) {
         let users: Vec<(f64, u64)> = []
         for i in 0..list.items.len() { if list.items[i].gpu is .Some(p) { users.push((p, i)) } }

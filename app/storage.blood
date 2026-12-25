@@ -64,7 +64,7 @@ priv fn filesystems(mut v: ui.View<Msg>, snap: syspulse.core.Snapshot, w: f32, l
         v.row_ix(i, ui.Box { gap: COLUMN_GAP, min_h: 88.0, align: .Center }) { mut v =>
             v.text_box("point", fit_middle(disks[i].mount.point, at.name, HEADING_PT), .Fixed(at.name), .Hug, look.heading)
             v.col("use", ui.Box { w: .Fixed(at.strip), gap: 8.0 }) { mut v =>
-                if r.percent is .Some(_) { bar(mut v, "bar", at.strip, r.percent, r.level) }
+                if r.percent is .Some(_) { bar(mut v, look, "bar", at.strip, r.percent, r.level) }
                 v.text_box("detail", detail(disks[i]), .Fill, .Hug, look.body)
                 v.text_box("source", source(disks[i], at.strip), .Fill, .Hug, look.small)
             }
