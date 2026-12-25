@@ -1,0 +1,25 @@
+namespace syspulse.core
+
+/// The only C call SysPulse makes itself. Blood 0.0.23's std has no public filesystem-capacity
+/// API: its `fstatfs` binding is private and reads just the magic number.
+pub shareable extern service StatvfsSys {
+    priv fn statvfs(path: std.ffi.CStr, mut out: StatvfsRaw) -> i32 fails { std.os.Errno } = "statvfs";
+}
+
+/// Filesystem capacity as a service, so tests can supply sizes and failures.
+pub shareable service Disks {
+    fn capacity(point: str) -> StatvfsRaw fails { CollectError };
+}
+
+pub layer Disks.Live: Disks needs { StatvfsSys } {
+    fn capacity(point: str) -> StatvfsRaw fails { CollectError } {
+        let raw = StatvfsRaw {}
+        provide { std.mem.Arena } {
+            let path = std.ffi.CStr.from_str(point) catch { std.Malformed => fail CollectError.Parse }
+            let _ = StatvfsSys.statvfs(path, mut raw) catch {
+                std.os.Errno { code } => fail CollectError.from_io(std.sys.io_of(code, "").kind)
+            }
+        }
+        raw
+    }
+}

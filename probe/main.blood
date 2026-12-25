@@ -1,0 +1,61 @@
+namespace syspulse.probe
+
+priv fn reason<T>(r: Result<T, syspulse.core.CollectError>) -> str {
+    match r { .Ok(_) => "ok", .Err(e) => e.label() }
+}
+
+priv fn report(host: syspulse.core.HostInfo, s: syspulse.core.Snapshot) -> str {
+    let out = "host      ${host.hostname ?? "?"}  ${host.distro ?? "?"}  ${host.kernel ?? "?"} ${host.arch ?? ""}\n"
+    out.push("cpu model ${host.cpu_model ?? "?"}\n")
+    match s.system {
+        .Ok(m) => out.push("uptime    ${m.uptime_s} s\n")
+        .Err(e) => out.push("uptime    ${e.label()}\n")
+    }
+    match s.cpu {
+        .Ok(c) => {
+            out.push("cpu       ${syspulse.core.percent_text(c.percent)}")
+            for core in c.cores { out.push("  cpu${core.id} ${syspulse.core.percent_text(core.percent)}") }
+            out.push("\n")
+        }
+        .Err(e) => out.push("cpu       ${e.label()}\n")
+    }
+    match s.memory {
+        .Ok(m) => out.push("memory    total ${m.total} used ${m.used} available ${m.available} swap ${m.swap_used}/${m.swap_total}\n")
+        .Err(e) => out.push("memory    ${e.label()}\n")
+    }
+    if s.storage is .Ok(disks) {
+        for d in disks {
+            let usage = match d.usage {
+                .Known(c) => "total ${c.total} used ${c.used} available ${c.available}"
+                .Remote => "network mount, not queried"
+                .Failed(e) => e.label()
+            }
+            out.push("disk      ${d.mount.point} (${d.mount.kind}) $usage\n")
+        }
+    } else { out.push("disk      ${reason(s.storage)}\n") }
+    if s.network is .Ok(n) {
+        for i in n.interfaces {
+            out.push("net       ${i.name} [${i.state}] rx ${i.rx_total} (${syspulse.core.rate_text(i.rx_rate)}) tx ${i.tx_total} (${syspulse.core.rate_text(i.tx_rate)})\n")
+        }
+    } else { out.push("net       ${reason(s.network)}\n") }
+    if s.processes is .Ok(p) {
+        out.push("processes ${p.items.len()} read, ${p.unreadable} unreadable\n")
+        let order = syspulse.core.select(p.items, "", syspulse.core.SortOrder {})
+        for k in 0..std.num.min(order.len(), 8) {
+            let x = p.items[order[k]]
+            out.push("  ${x.pid}\t${syspulse.core.percent_text(x.cpu)}\t${x.memory}\t${x.user ?? "?"}\t${syspulse.core.state_label(x.state)}\t${x.name}\n")
+        }
+    } else { out.push("processes ${reason(s.processes)}\n") }
+    out.push("refresh   ${s.took_ns / 1000} us\n")
+    out
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host, syspulse.core.StatvfsSys, syspulse.core.Disks.Live } {
+        let host = syspulse.core.read_host()
+        let c = syspulse.core.Collector.new()
+        let _ = c.refresh()
+        std.sys.Clock.sleep(std.time.seconds(1))
+        std.sys.Stdio.write_out(report(host, c.refresh()))?
+    }
+}

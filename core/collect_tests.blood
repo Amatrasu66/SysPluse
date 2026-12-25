@@ -1,0 +1,114 @@
+/// Whole refreshes against an in-memory `/proc`, with failures injected.
+namespace syspulse.core
+
+priv layer Disks.Fake: Disks {
+    fn capacity(point: str) -> StatvfsRaw fails { CollectError } {
+        match point {
+            "/" => StatvfsRaw { bsize: 1024, frsize: 1024, blocks: 100, bfree: 40, bavail: 40 }
+            "/gone" => fail CollectError.Unavailable
+            _ => fail CollectError.Denied
+        }
+    }
+}
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+priv fn stat_text(pid: u64, ticks: u64, started: u64) -> str {
+    "$pid (web (main)) S 1 1 1 0 -1 0 0 0 0 0 $ticks 0 0 0 20 0 1 0 $started 1000 10 0\n"
+}
+
+priv fn write_proc() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/proc/net")?
+    std.sys.Fs.make_dir_all("/proc/self")?
+    std.sys.Fs.make_dir_all("/proc/50")?
+    std.sys.Fs.make_dir_all("/proc/51")?
+    std.sys.Fs.make_dir_all("/etc")?
+    put("/etc/passwd", "ana:x:1000:1000::/home/ana:/bin/zsh\n")?
+    put("/proc/stat", "cpu  10 0 0 90 0 0 0 0\ncpu0 10 0 0 90 0 0 0 0\n")?
+    put("/proc/meminfo", "MemTotal: 100 kB\nMemFree: 10 kB\nMemAvailable: 60 kB\n")?
+    put("/proc/uptime", "120.5 1.0\n")?
+    put("/proc/net/dev", "a|b\nlo: 9 0 0 0 0 0 0 0 9 0\neth0: 1000 0 0 0 0 0 0 0 50 0\n")?
+    put("/proc/self/mounts", "/dev/a / ext4 rw 0 0\n/dev/b /gone ext4 rw 0 0\n/dev/c /secret ext4 rw 0 0\n")?
+    put("/proc/50/stat", stat_text(50, 5, 900))?
+    put("/proc/50/status", "Uid:\t1000\t1000\n")?
+    // 51 is a directory whose files have vanished: a process that exited after listing.
+}
+
+test "a refresh collects everything, and rates need a second one" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake } {
+        write_proc()?
+        let c = Collector.new()
+        std.sys.Clock.sleep(std.time.seconds(1))
+        let first = c.refresh()
+        assert first.seq == 1
+        let .Ok(cpu) = first.cpu else { assert false; return }
+        assert cpu.percent.is_none()
+        let .Ok(net) = first.network else { assert false; return }
+        assert net.interfaces.len() == 1
+        assert net.interfaces[0].rx_rate.is_none()
+        let .Ok(procs) = first.processes else { assert false; return }
+        assert procs.items.len() == 1
+        assert procs.unreadable == 0
+        assert procs.items[0].name == "web (main)"
+        assert procs.items[0].user == .Some("ana")
+        assert procs.items[0].memory == 40960
+        assert procs.items[0].cpu.is_none()
+
+        put("/proc/stat", "cpu  60 0 0 140 0 0 0 0\ncpu0 60 0 0 140 0 0 0 0\n")?
+        put("/proc/net/dev", "a|b\nlo: 9 0 0 0 0 0 0 0 9 0\neth0: 5000 0 0 0 0 0 0 0 50 0\n")?
+        put("/proc/50/stat", stat_text(50, 105, 900))?
+        std.sys.Clock.sleep(std.time.seconds(2))
+        let second = c.refresh()
+        let .Ok(cpu2) = second.cpu else { assert false; return }
+        assert (cpu2.percent ?? -1.0) == 50.0
+        let .Ok(net2) = second.network else { assert false; return }
+        assert (net2.interfaces[0].rx_rate ?? -1.0) == 2000.0
+        let .Ok(procs2) = second.processes else { assert false; return }
+        assert (procs2.items[0].cpu ?? -1.0) == 50.0
+    }
+}
+
+test "a reused PID starts afresh" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake } {
+        write_proc()?
+        let c = Collector.new()
+        std.sys.Clock.sleep(std.time.seconds(1))
+        let _ = c.refresh()
+        put("/proc/50/stat", stat_text(50, 500, 5000))?
+        std.sys.Clock.sleep(std.time.seconds(1))
+        let .Ok(procs) = c.refresh().processes else { assert false; return }
+        assert procs.items[0].cpu.is_none()
+    }
+}
+
+test "one broken source leaves the other collectors working" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake } {
+        write_proc()?
+        put("/proc/meminfo", "garbage\n")?
+        std.sys.Fs.remove("/proc/net/dev")?
+        put("/proc/50/stat", "50 (broken\n")?
+        let c = Collector.new()
+        let s = c.refresh()
+        assert (s.memory).err() == .Some(CollectError.Parse)
+        assert s.network is .Err(.Unavailable)
+        assert s.cpu.is_ok()
+        assert s.system.is_ok()
+        let .Ok(procs) = s.processes else { assert false; return }
+        assert procs.items.is_empty()
+        assert procs.unreadable == 1
+    }
+}
+
+test "each filesystem reports its own size or failure" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake } {
+        write_proc()?
+        let c = Collector.new()
+        let .Ok(disks) = c.refresh().storage else { assert false; return }
+        assert disks.len() == 3
+        assert disks[0].usage == Usage.Known(Capacity { total: 102400, used: 61440, available: 40960 })
+        assert disks[1].usage == Usage.Failed(.Gone)
+        assert disks[2].usage == Usage.Failed(.Denied)
+    }
+}

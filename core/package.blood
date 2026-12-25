@@ -1,0 +1,8 @@
+/// SysPulse's data engine: pure `/proc` parsers and metric calculations, plus the collectors that
+/// read the host through `std.sys.Fs`. The single C binding is `statvfs(3)`, which std lacks.
+Package {
+    name: "syspulse.core"
+    caps: []
+    test_caps: [.Fs, .Clock]
+    ffi: Ffi { symbols: ["statvfs"] }
+}

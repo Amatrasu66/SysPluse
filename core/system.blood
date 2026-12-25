@@ -1,0 +1,79 @@
+/// Host identity, uptime and load.
+namespace syspulse.core
+
+/// Read once at start: none of it changes while the app runs, bar a rare hostname change.
+pub struct HostInfo {
+    pub hostname: Option<str> = .None
+    pub kernel: Option<str> = .None
+    pub arch: Option<str> = .None
+    pub distro: Option<str> = .None
+    pub cpu_model: Option<str> = .None
+}
+
+@derive(Copy)
+pub struct SystemMetrics {
+    pub uptime_s: u64
+    /// Load averages over 1, 5 and 15 minutes.
+    pub load: Option<(f64, f64, f64)>
+}
+
+/// Whole seconds from the first field of `/proc/uptime`.
+pub fn parse_uptime(text: str) -> u64 fails { CollectError } {
+    let f = std.text.words_views(text)
+    if f.is_empty() { fail CollectError.Parse }
+    let dot = f[0].find(".") ?? f[0].len()
+    number(f[0][..dot])?
+}
+
+pub fn parse_load(text: str) -> Option<(f64, f64, f64)> {
+    let f = std.text.words_views(text)
+    if f.len() < 3 { return .None }
+    let a = (try std.num.parse_f64(f[0])).ok()?
+    let b = (try std.num.parse_f64(f[1])).ok()?
+    let c = (try std.num.parse_f64(f[2])).ok()?
+    .Some((a, b, c))
+}
+
+/// `PRETTY_NAME` from `/etc/os-release`, unquoted.
+pub fn parse_os_release(text: str) -> Option<str> {
+    for line in std.text.lines_views(text) {
+        if !line.starts_with("PRETTY_NAME=") { continue }
+        let raw = line[12..].trim()
+        let n = raw.len()
+        if n >= 2 && (raw.byte(0) == '"' || raw.byte(0) == '\'') && raw.byte(n - 1) == raw.byte(0) {
+            return .Some(raw[1..(n - 1)].clone())
+        }
+        return .Some(raw)
+    }
+    .None
+}
+
+@derive(Copy, Eq, Show)
+pub struct ProcessUnits {
+    /// Clock ticks per second, the unit of `utime` and `stime`.
+    pub hz: u64 = 100
+    pub page_size: u64 = 4096
+}
+
+priv fn word_at(b: [u8], at: u64) -> u64 {
+    let n: u64 = 0
+    for i in 0..8 { n = n | (b[at + i].to_u64() << (i * 8)) }
+    n
+}
+
+/// Clock tick and page size from the auxiliary vector (`/proc/self/auxv`), the same values
+/// `sysconf` reports. The defaults are the fixed values on x86-64 Linux.
+pub fn parse_auxv(b: [u8]) -> ProcessUnits {
+    let out = ProcessUnits {}
+    let at: u64 = 0
+    while at + 16 <= b.len() {
+        let value = word_at(b, at + 8)
+        match word_at(b, at) {
+            6 if value > 0 => out.page_size = value
+            17 if value > 0 => out.hz = value
+            _ => {}
+        }
+        at += 16
+    }
+    out
+}

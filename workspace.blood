@@ -1,0 +1,11 @@
+/// SysPulse. `pkg/` holds the official Blood UI packages, fetched unmodified at a pinned commit by
+/// `tools/fetch-blood-ui.sh`; see docs/architecture.md for why they are workspace members.
+Workspace {
+    toolchain: "0.0.23"
+    members: [
+        "core", "probe",
+        "pkg/abi", "pkg/verify",
+        "pkg/ui", "pkg/ui/app", "pkg/ui/authority", "pkg/ui/doc",
+        "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/ui/tokens",
+    ]
+}

@@ -1,0 +1,198 @@
+/// The collectors: everything that touches the host. One `Collector` lives on the background task
+/// and keeps the previous counters, so each refresh yields deltas.
+namespace syspulse.core
+
+pub struct Snapshot {
+    pub seq: u64
+    /// Monotonic time the refresh finished, for judging staleness.
+    pub at_ns: u64
+    /// How long the refresh took.
+    pub took_ns: u64
+    pub cpu: Result<CpuMetrics, CollectError>
+    pub memory: Result<MemoryMetrics, CollectError>
+    pub network: Result<NetworkMetrics, CollectError>
+    pub storage: Result<Vec<FilesystemInfo>, CollectError>
+    pub processes: Result<ProcessList, CollectError>
+    pub system: Result<SystemMetrics, CollectError>
+}
+
+/// What the last refresh knew about a process.
+priv struct SeenProcess {
+    started: u64
+    ticks: u64
+    user: Option<str>
+}
+
+priv struct ProcessRow {
+    stat: ProcessStat
+    cpu: Option<f64>
+    user: Option<str>
+}
+
+pub struct Collector {
+    priv units: ProcessUnits
+    priv users: Map<u64, str>
+    priv seq: u64 = 0
+    priv cpu: Option<CpuSample> = .None
+    priv net: Vec<NetCounters> = []
+    priv net_at: u64 = 0
+    priv seen: Map<u64, SeenProcess> = []
+    priv processes_at: u64 = 0
+    priv cpus: u64 = 1
+}
+
+/// Reads a whole pseudo-file. Names inside may be any bytes, so invalid UTF-8 is replaced.
+priv fn read_text(path: str) -> str needs { std.sys.Fs } fails { CollectError } {
+    let bytes = std.sys.Fs.read(path) catch {
+        std.sys.IoError { kind, .. } => fail CollectError.from_io(kind)
+    }
+    std.text.from_utf8_lossy(bytes)
+}
+
+priv fn read_line(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text = (try read_text(path)).ok()?
+    let line = text.trim()
+    if line.is_empty() { .None } else { .Some(line) }
+}
+
+pub fn read_host() -> HostInfo needs { std.sys.Fs } {
+    HostInfo {
+        hostname: read_line("/proc/sys/kernel/hostname")
+        kernel: read_line("/proc/sys/kernel/osrelease")
+        arch: read_line("/proc/sys/kernel/arch")
+        distro: parse_os_release(read_text("/etc/os-release") ?? "")
+        cpu_model: parse_cpu_model(read_text("/proc/cpuinfo") ?? "")
+    }
+}
+
+pub fn Collector.new() -> Collector needs { std.sys.Fs } {
+    let auxv = std.sys.Fs.read("/proc/self/auxv") ?? []
+    Collector { units: parse_auxv(auxv), users: parse_passwd(read_text("/etc/passwd") ?? "") }
+}
+
+/// Mean of the cores' current frequency from cpufreq sysfs, which reports kHz.
+priv fn read_mhz(cores: Vec<CoreTimes>) -> Option<u64> needs { std.sys.Fs } {
+    let sum: u64 = 0
+    let n: u64 = 0
+    for core in cores {
+        let line = read_line("/sys/devices/system/cpu/cpu${core.id}/cpufreq/scaling_cur_freq") ?? ""
+        let khz = std.num.parse_u64(line) ?? 0
+        if khz > 0 { sum += khz; n += 1 }
+    }
+    if n == 0 { .None } else { .Some(sum / n / 1000) }
+}
+
+priv fn collect_cpu(mut c: Collector) -> CpuMetrics needs { std.sys.Fs } fails { CollectError } {
+    let sample = parse_cpu(read_text("/proc/stat")?)?
+    let mhz = read_mhz(sample.cores)
+    let out = cpu_metrics(c.cpu, sample, mhz)
+    c.cpus = std.num.max(sample.cores.len(), 1)
+    c.cpu = .Some(sample)
+    out
+}
+
+priv fn collect_network(mut c: Collector) -> NetworkMetrics needs { std.sys.Fs, std.sys.Clock } fails { CollectError } {
+    let text = read_text("/proc/net/dev")?
+    let now = std.sys.Clock.now()
+    let counters = parse_net_dev(text)?
+    let elapsed = if c.net_at == 0 || now < c.net_at { 0 } else { now - c.net_at }
+    let interfaces: Vec<InterfaceMetrics> = []
+    for n in counters {
+        if n.name == "lo" { continue }
+        let state = read_line("/sys/class/net/${n.name}/operstate") ?? "unknown"
+        interfaces.push(interface_metrics(c.net, n, elapsed, state))
+    }
+    c.net = counters
+    c.net_at = now
+    NetworkMetrics { interfaces, primary: parse_default_route(read_text("/proc/net/route") ?? "") }
+}
+
+priv fn collect_storage() -> Vec<FilesystemInfo> needs { std.sys.Fs, Disks } fails { CollectError } {
+    let out = disk_mounts(parse_mounts(read_text("/proc/self/mounts")?)?)
+    for f in mut out {
+        if f.usage is .Remote { continue }
+        f.usage = try {
+            let raw = Disks.capacity(f.mount.point)?
+            if raw.capacity() is .Some(size) { Usage.Known(size) } else { Usage.Failed(.Unavailable) }
+        } catch {
+            // The mount went away since the table was read.
+            CollectError.Unavailable => Usage.Failed(.Gone)
+            e => Usage.Failed(e)
+        }
+    }
+    out
+}
+
+/// Reads one process. `.Gone` means it exited after `/proc` was listed, which is routine.
+priv fn read_process(c: Collector, pid: u64, elapsed: u64) -> ProcessRow needs { std.sys.Fs } fails { CollectError } {
+    let text = read_text("/proc/$pid/stat") catch {
+        CollectError.Unavailable => fail CollectError.Gone
+        e => fail e
+    }
+    let stat = parse_process_stat(text)?
+    let cpu: Option<f64> = .None
+    if c.seen.get_view(pid) is .Some(old) && old.started == stat.started {
+        cpu = process_percent(old.ticks, stat.ticks, elapsed, c.units.hz, c.cpus)
+        return ProcessRow { stat, cpu, user: old.user.clone() }
+    }
+    // Owners hardly ever change, so look one up only when a process first appears.
+    let user: Option<str> = .None
+    if parse_uid(read_text("/proc/$pid/status") ?? "") is .Some(uid) {
+        user = .Some(c.users.get_cloned(uid) ?? "$uid")
+    }
+    ProcessRow { stat, cpu, user }
+}
+
+priv fn collect_processes(mut c: Collector) -> ProcessList needs { std.sys.Fs, std.sys.Clock } fails { CollectError } {
+    let entries = std.sys.Fs.list("/proc") catch {
+        std.sys.IoError { kind, .. } => fail CollectError.from_io(kind)
+    }
+    let now = std.sys.Clock.now()
+    let elapsed = if c.processes_at == 0 || now < c.processes_at { 0 } else { now - c.processes_at }
+    let items: Vec<ProcessInfo> = []
+    let unreadable: u64 = 0
+    let seen: Map<u64, SeenProcess> = Map.new()
+    for entry in entries {
+        let .Some(pid) = (try std.num.parse_u64(entry.name)).ok() else { continue }
+        match move (try read_process(c, pid, elapsed)) {
+            .Ok(row) => {
+                let ProcessRow { stat, cpu, user } = row
+                seen.insert(pid, SeenProcess { started: stat.started, ticks: stat.ticks, user: user.clone() })
+                let memory = stat.rss_pages.wrapping_mul(c.units.page_size)
+                items.push(ProcessInfo { pid, name: stat.name, user, state: stat.state, cpu, memory })
+            }
+            .Err(e) => if e != .Gone { unreadable += 1 }
+        }
+    }
+    c.seen = seen
+    c.processes_at = now
+    ProcessList { items, unreadable }
+}
+
+priv fn collect_system() -> SystemMetrics needs { std.sys.Fs } fails { CollectError } {
+    SystemMetrics {
+        uptime_s: parse_uptime(read_text("/proc/uptime")?)?
+        load: parse_load(read_text("/proc/loadavg") ?? "")
+    }
+}
+
+priv fn collect_memory() -> MemoryMetrics needs { std.sys.Fs } fails { CollectError } {
+    parse_memory(read_text("/proc/meminfo")?)?
+}
+
+/// One refresh. Each collector succeeds or fails on its own.
+pub fn Collector.refresh(mut c: Collector) -> Snapshot needs { std.sys.Fs, std.sys.Clock, Disks } {
+    let start = std.sys.Clock.now()
+    let cpu = try collect_cpu(mut c)
+    let memory = try collect_memory()
+    let network = try collect_network(mut c)
+    let storage = try collect_storage()
+    let processes = try collect_processes(mut c)
+    let system = try collect_system()
+    let at_ns = std.sys.Clock.now()
+    c.seq += 1
+    Snapshot {
+        seq: c.seq, at_ns, took_ns: if at_ns > start { at_ns - start } else { 0 }
+        cpu, memory, network, storage, processes, system
+    }
+}
