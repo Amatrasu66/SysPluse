@@ -66,6 +66,8 @@ cd SysPluse
 
 `tools/build.sh` fetches two pinned dependencies into the project folder the first time (Blood's own `ui` sources and the official `wgpu-native` release, checked by commit and SHA-256), then builds `./syspulse`. It installs nothing system-wide. If your default `clang` is older than 19, set `SYSPULSE_CLANG=clang-19`.
 
+If a build fails, for example because a header is missing, the next one can stop with "Resource temporarily unavailable" even after you fix the cause. Blood 0.0.23 kept a bad cache. Build with a new one: `./tools/build.sh --db .deps/cache`.
+
 The binary finds `wgpu-native` inside the project folder, and its font in `assets/`, so keep that folder where you built it. You can start `syspulse` from anywhere, including through a link.
 
 ## How the figures are calculated

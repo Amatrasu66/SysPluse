@@ -43,7 +43,7 @@ Figures compared under a deliberate load, with 0.1.0:
 | One busy core | 100% on that CPU, 25.3% overall | expected on 4 CPUs |
 | Processes | 87 | 88, `ps` including itself |
 
-`./tools/build.sh` was also run from a clean copy of the source, with Clang 19 supplied through `SYSPULSE_CLANG`.
+`./tools/build.sh` was also run from a clean copy of the source, with Clang 19 supplied through `SYSPULSE_CLANG`. With Clang 18 it stops at once and says which version it needs.
 
 ## Still to do on the target machine
 
