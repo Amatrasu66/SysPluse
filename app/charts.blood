@@ -1,0 +1,120 @@
+/// Line charts over real samples. A gap in the data is a gap in the line.
+namespace syspulse.app
+
+@derive(Copy)
+priv struct Span { from: f64, to: f64 }
+
+/// The window of time a chart covers: 120 refreshes at the current interval, ending at the newest
+/// sample. Histories shorter than `times` line up with its newest end.
+priv fn span(times: syspulse.core.History, interval_s: u64) -> Option<Span> {
+    let i = times.len()
+    while i > 0 {
+        i -= 1
+        if times.at(i) is .Some(t) {
+            return .Some(Span { from: t - (syspulse.core.HISTORY_CAP * interval_s).to_f64(), to: t })
+        }
+    }
+    .None
+}
+
+/// A 2 pt line through `h`. `top` is the value at the upper edge.
+priv fn trace(
+    mut c: ui.canvas.Ctx, times: syspulse.core.History, h: syspulse.core.History, over: Span, top: f64,
+    size: ui.Size, ink: ui.Color,
+) {
+    let st = ui.canvas.StrokeStyle { width: 2.0, ink }
+    let prev: Option<ui.canvas.Pt> = .None
+    let skip = times.len() - h.len()
+    for i in 0..h.len() {
+        let here: Option<ui.canvas.Pt> = .None
+        if times.at(skip + i) is .Some(t) && h.at(i) is .Some(y) {
+            if t >= over.from {
+                let fx = (t - over.from) / (over.to - over.from)
+                let fy = (y / top).clamp(0.0, 1.0)
+                // Keep the whole stroke inside at both extremes.
+                here = .Some(ui.canvas.Pt.new(fx.to_f32() * size.w, 1.0 + (1.0 - fy.to_f32()) * (size.h - 2.0)))
+            }
+        }
+        if prev is .Some(a) && here is .Some(b) { c.line(a, b, st) }
+        prev = here
+    }
+}
+
+/// A small unlabelled trend for a card, drawn only once there are two real samples.
+pub fn sparkline(
+    mut v: ui.View<Msg>, key: str, s: State, h: syspulse.core.History, top: f64, size: ui.Size, ink: ui.Color,
+) {
+    if h.known() < 2 { v.spacer(key, .Fixed(size.w), .Fixed(size.h)); return }
+    let .Some(over) = span(s.times, s.interval_s) else { return }
+    v.canvas_static(key, size) { mut c =>
+        trace(mut c, s.times, h, over, top, size, ink)
+    }
+}
+
+/// "4 min", for the left end of a time axis.
+pub fn span_text(interval_s: u64) -> str { "${syspulse.core.HISTORY_CAP * interval_s / 60} min ago" }
+
+const AXIS_W: f32 = 86.0
+
+/// A titled-elsewhere chart with labelled gridlines and time axis. `labels` name the top, middle
+/// and bottom values.
+pub fn chart(
+    mut v: ui.View<Msg>, key: str, s: State, h: syspulse.core.History, top: f64, labels: [str; 3],
+    width: f32, height: f32, ink: ui.Color, look: Look,
+) {
+    let plot = ui.Size { w: std.num.max(width - AXIS_W, 40.0), h: height }
+    v.col(key, ui.Box { w: .Fixed(width), gap: 6.0 }) { mut v =>
+        v.row("plot", ui.Box { h: .Fixed(height + 18.0) }) { mut v =>
+            v.col("axis", ui.Box { w: .Fixed(AXIS_W), h: .Fill, justify: .SpaceBetween, pad: ui.Insets { left: 0.0, top: 0.0, right: 10.0, bottom: 0.0 } }) { mut v =>
+                for i in 0..labels.len() {
+                    v.row_ix(i, ui.Box { h: .Fixed(18.0), align: .Center }) { mut v =>
+                        v.text_box("label", labels[i], .Fill, .Hug, look.small_right)
+                    }
+                }
+            }
+            v.col("area", ui.Box { w: .Fixed(plot.w), h: .Fill, pad: ui.Insets.xy(0.0, 9.0) }) { mut v =>
+                v.canvas_static("canvas", plot) { mut c =>
+                    let grid = ui.canvas.StrokeStyle { width: 1.0, ink: border() }
+                    for i in 0..3u64 {
+                        let y = 0.5 + i.to_f32() / 2.0 * (plot.h - 1.0)
+                        c.line(ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(plot.w, y), grid)
+                    }
+                    if span(s.times, s.interval_s) is .Some(over) {
+                        trace(mut c, s.times, h, over, top, plot, ink)
+                    }
+                }
+            }
+        }
+        v.row("time", ui.Box { pad: ui.Insets { left: AXIS_W, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.text("from", span_text(s.interval_s), look.small)
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            v.text("to", if h.known() < 2 { "Collecting history" } else { "Latest" }, look.small)
+        }
+    }
+}
+
+pub fn percent_chart(
+    mut v: ui.View<Msg>, key: str, s: State, h: syspulse.core.History, width: f32, height: f32, look: Look,
+) {
+    chart(mut v, key, s, h, 100.0, ["100%", "50%", "0%"], width, height, accent(), look)
+}
+
+/// The next 1, 2 or 5 step in binary units at or above `x`, so a rate axis has readable labels.
+pub fn nice_rate(x: f64) -> f64 {
+    let unit = 1024.0
+    let step = 10.0
+    loop {
+        for m in [1.0f64, 2.0, 5.0] { if unit * step * m >= x { return unit * step * m } }
+        step *= 10.0
+        // 500 KiB is followed by 1 MiB.
+        if step >= 1000.0 { unit *= 1024.0; step = 1.0 }
+    }
+}
+
+pub fn rate_chart(
+    mut v: ui.View<Msg>, key: str, s: State, h: syspulse.core.History, width: f32, height: f32, look: Look,
+) {
+    let top = nice_rate(h.peak())
+    let labels = [syspulse.core.rate_text(.Some(top)), syspulse.core.rate_text(.Some(top / 2.0)), "0"]
+    chart(mut v, key, s, h, top, labels, width, height, accent(), look)
+}

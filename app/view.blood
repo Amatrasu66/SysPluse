@@ -1,0 +1,122 @@
+/// The window: sidebar, header and the current page.
+namespace syspulse.app
+
+priv fn subtitle(p: Page) -> str {
+    match p {
+        .Overview => "This computer at a glance"
+        .Cpu => "Total and per-CPU use"
+        .Memory => "Physical memory and swap"
+        .Processes => "Everything running now"
+        .Storage => "Mounted disk filesystems"
+        .Network => "Traffic by interface"
+        .Settings => "Refresh rate and version"
+    }
+}
+
+priv fn mark(mut v: ui.View<Msg>) {
+    v.canvas_static("mark", ui.Size { w: 28.0, h: 28.0 }) { mut c =>
+        let st = ui.canvas.StrokeStyle { width: 2.5, ink: accent() }
+        let at: [(f32, f32); 6] = [(1.0, 15.0), (7.0, 15.0), (11.0, 5.0), (17.0, 24.0), (21.0, 15.0), (27.0, 15.0)]
+        for i in 1..at.len() {
+            c.line(ui.canvas.Pt.new(at[i - 1].0, at[i - 1].1), ui.canvas.Pt.new(at[i].0, at[i].1), st)
+        }
+    }
+}
+
+priv fn sidebar(mut v: ui.View<Msg>, s: State, look: Look) {
+    let side = v.style(ui.Style { bg: .Some(sidebar_bg()) })
+    v.col("sidebar", ui.Box { w: .Fixed(SIDEBAR_W), h: .Fill, gap: 4.0, pad: ui.Insets.xy(12.0, 20.0), style: side }) { mut v =>
+        v.row("brand", ui.Box { gap: 10.0, align: .Center, h: .Fixed(44.0), pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            mark(mut v)
+            let name = v.style(ui.Style { font: ui.Font.sized(19.0, ui.FACE_SEMIBOLD), color: .Some(text()) })
+            v.text("name", "SysPulse", name)
+        }
+        v.spacer("space", .Fill, .Fixed(12.0))
+        for p in PAGES {
+            if p == .Settings { v.spacer("push", .Fill, .Fill) }
+            let on = s.page == p
+            let st = v.style(ui.Style {
+                bg: .Some(if on { elevated() } else { sidebar_bg() })
+                hover_bg: .Some(elevated())
+                color: .Some(if on { text() } else { secondary() })
+                font: ui.Font.sized(15.5, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+                radius: 6.0
+                pad: ui.Insets.xy(14.0, 10.0)
+            })
+            v.stack(p.title(), ui.Box { h: .Fixed(42.0) }) { mut v =>
+                v.button_box("go", p.title(), .Fill, .Fill, st, .Show { page: p })
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                if on {
+                    let edge = v.style(ui.Style { bg: .Some(accent()), radius: 1.5 })
+                    v.col("edge", ui.Box { w: .Fixed(3.0), h: .Fill, justify: .Center }) { mut v =>
+                        v.decorative()
+                        v.rect("line", ui.Box { w: .Fixed(3.0), h: .Fixed(22.0), style: edge })
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// "just now" or how long ago the figures on screen were read.
+priv fn updated(s: State) -> str {
+    if s.latest.is_none() { return "Waiting for the first reading" }
+    let age = s.age_s()
+    if age <= s.interval_s { return "Updated just now" }
+    if age < 120 { "Updated $age s ago" } else { "Updated ${age / 60} min ago" }
+}
+
+priv fn header(mut v: ui.View<Msg>, s: State, look: Look) {
+    v.row("header", ui.Box { gap: 16.0, align: .Center }) { mut v =>
+        v.col("titles", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+            v.text("title", s.page.title(), look.title)
+            v.text("subtitle", subtitle(s.page), look.dim)
+        }
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        v.col("status", ui.Box { w: .Hug, gap: 3.0, align: .End }) { mut v =>
+            let (label, color) = match s.status() {
+                .Starting => ("Starting", secondary())
+                .Live => ("Live, every ${s.interval_s} s", good())
+                .Paused => ("Paused", warn())
+                .Stale => ("Not updating", bad())
+            }
+            tag(mut v, "tag", label, color, look)
+            v.text("updated", updated(s), look.small)
+        }
+        choice(mut v, "pause", if s.paused { "Resume" } else { "Pause" }, false, .TogglePause)
+    }
+}
+
+/// Where the process search box sits in the tree.
+pub fn search_id() -> ui.Id { ui.key("root").child("main").child("processes").child("tools").child("search") }
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let look = Look.new(mut v)
+    let base = v.style(ui.Style { bg: .Some(bg()) })
+    let w = std.num.max((v.width() - SIDEBAR_W - 2.0 * PAGE_PAD).floor(), 420.0)
+    v.key(ui.KeyIn.Char { ch: 'f' }, ui.Mods { cmd: true }, .Find)
+    v.row("root", ui.Box { w: .Fill, h: .Fill, style: base }) { mut v =>
+        sidebar(mut v, s, look)
+        v.col("main", ui.Box { w: .Fill, h: .Fill, gap: 18.0, pad: ui.Insets { left: PAGE_PAD, top: 20.0, right: PAGE_PAD, bottom: 0.0 } }) { mut v =>
+            header(mut v, s, look)
+            if s.page == .Processes {
+                v.col("processes", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 16.0 } }) { mut v =>
+                    if s.latest is .Some(snap) { processes_page(mut v, s, snap, w, look) } else { waiting(mut v, look) }
+                }
+                return
+            }
+            v.scroll(s.page.title(), ui.Box { h: .Fill, gap: GAP, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: PAGE_PAD } }) { mut v =>
+                if s.page == .Settings { settings_page(mut v, s, look); return }
+                let .Some(snap) = s.latest else { waiting(mut v, look); return }
+                match s.page {
+                    .Overview => overview(mut v, s, snap, w, look)
+                    .Cpu => cpu_page(mut v, s, snap, w, look)
+                    .Memory => memory_page(mut v, s, snap, w, look)
+                    .Storage => storage_page(mut v, snap, w, look)
+                    .Network => network_page(mut v, s, snap, w, look)
+                    .Processes | .Settings => {}
+                }
+            }
+        }
+    }
+}

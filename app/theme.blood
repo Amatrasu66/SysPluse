@@ -1,0 +1,172 @@
+/// Colours, type and the small pieces every page is built from.
+namespace syspulse.app
+
+priv fn rgb(hex: u32) -> ui.Color {
+    ui.Color.srgb((hex >> 16 & 0xFF).to_u8(), (hex >> 8 & 0xFF).to_u8(), (hex & 0xFF).to_u8(), 1.0)
+}
+
+pub fn bg() -> ui.Color { rgb(0x101216) }
+pub fn sidebar_bg() -> ui.Color { rgb(0x15191F) }
+pub fn surface() -> ui.Color { rgb(0x1A1F27) }
+pub fn elevated() -> ui.Color { rgb(0x202630) }
+pub fn border() -> ui.Color { rgb(0x2B3440) }
+pub fn text() -> ui.Color { rgb(0xE8ECF2) }
+pub fn secondary() -> ui.Color { rgb(0x9AA6B2) }
+pub fn muted() -> ui.Color { rgb(0x6F7B88) }
+pub fn accent() -> ui.Color { rgb(0x70A7FF) }
+pub fn good() -> ui.Color { rgb(0x52C99A) }
+pub fn warn() -> ui.Color { rgb(0xE8B45B) }
+pub fn bad() -> ui.Color { rgb(0xEF6B73) }
+
+pub fn Level.color(l: Level) -> ui.Color {
+    match l { .Normal => accent(), .High => warn(), .Critical => bad() }
+}
+
+pub const SIDEBAR_W: f32 = 216.0
+pub const PAGE_PAD: f32 = 28.0
+pub const GAP: f32 = 16.0
+pub const CARD_PAD: f32 = 18.0
+
+/// Interned text styles, valid for the frame that made them.
+@derive(Copy)
+pub struct Look {
+    pub title: ui.StyleId
+    pub heading: ui.StyleId
+    pub value: ui.StyleId
+    pub body: ui.StyleId
+    pub strong: ui.StyleId
+    pub dim: ui.StyleId
+    pub small: ui.StyleId
+    pub small_right: ui.StyleId
+    /// Figures in columns: equal-width digits, right-aligned.
+    pub num: ui.StyleId
+    pub num_dim: ui.StyleId
+    /// Identifiers such as PIDs and device paths.
+    pub mono: ui.StyleId
+    pub card: ui.StyleId
+}
+
+priv fn ink(mut v: ui.View<Msg>, font: ui.Font, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { font, color: .Some(color) })
+}
+
+pub fn Look.new(mut v: ui.View<Msg>) -> Look {
+    Look {
+        title: ink(mut v, ui.Font.sized(27.0, ui.FACE_SEMIBOLD), text())
+        heading: ink(mut v, ui.Font.sized(16.0, ui.FACE_SEMIBOLD), text())
+        value: ink(mut v, ui.Font.sized(31.0, ui.FACE_SEMIBOLD), text())
+        body: ink(mut v, ui.Font.sized(15.0, ui.FACE_REGULAR), text())
+        strong: ink(mut v, ui.Font.sized(15.0, ui.FACE_SEMIBOLD), text())
+        dim: ink(mut v, ui.Font.sized(15.0, ui.FACE_REGULAR), secondary())
+        small: ink(mut v, ui.Font.sized(13.5, ui.FACE_REGULAR), secondary())
+        small_right: ink(mut v, ui.Font.aligned(13.5, ui.FACE_REGULAR, .Right), secondary())
+        num: ink(mut v, ui.Font.aligned(14.5, ui.FACE_TABULAR_MONO, .Right), text())
+        num_dim: ink(mut v, ui.Font.aligned(14.5, ui.FACE_TABULAR_MONO, .Right), secondary())
+        mono: ink(mut v, ui.Font.sized(14.0, ui.FACE_MONO), secondary())
+        card: v.style(ui.Style {
+            bg: .Some(surface()), border_w: 1.0, border: .Some(border()), radius: 8.0
+            pad: ui.Insets.all(CARD_PAD), clip_children: true
+        })
+    }
+}
+
+/// Shortens monospaced text to `width`, keeping both ends: paths differ at the end. Glyphs are
+/// taken as 0.62 em, the widest advance among common monospaced fonts.
+pub fn fit_mono(s: str, width: f32, pt: f32) -> str {
+    let n = std.text.char_count(s)
+    let room = std.num.max((width / (pt * 0.62)).to_u64(), 3)
+    if n <= room { return s.clone() }
+    let head = (room - 1) / 3
+    let tail = room - 1 - head
+    let out = ""
+    let i: u64 = 0
+    for c in std.text.chars(s) {
+        if i < head || i >= n - tail { std.text.push_char(mut out, c) }
+        if i == head { out.push("…") }
+        i += 1
+    }
+    out
+}
+
+/// Same idea for proportional text, where only the start matters.
+pub fn fit_text(s: str, max_chars: u64) -> str {
+    if std.text.char_count(s) <= max_chars { return s.clone() }
+    let out = ""
+    let i: u64 = 0
+    for c in std.text.chars(s) {
+        if i + 1 >= max_chars { break }
+        std.text.push_char(mut out, c)
+        i += 1
+    }
+    out.push("…")
+    out
+}
+
+/// A small word with a coloured dot; the word carries the meaning.
+pub fn tag(mut v: ui.View<Msg>, key: str, label: str, color: ui.Color, look: Look) {
+    v.row(key, ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        let dot = v.style(ui.Style { bg: .Some(color), radius: 4.5 })
+        v.rect("dot", ui.Box { w: .Fixed(9.0), h: .Fixed(9.0), style: dot })
+        v.text("label", label, look.small)
+    }
+}
+
+pub fn level_tag(mut v: ui.View<Msg>, l: Level, look: Look) {
+    match l {
+        .Normal => {}
+        .High => tag(mut v, "level", "High", l.color(), look)
+        .Critical => tag(mut v, "level", "Critical", l.color(), look)
+    }
+}
+
+/// A usage bar. `percent` of `.None` draws the empty track.
+pub fn bar(mut v: ui.View<Msg>, key: str, width: f32, height: f32, percent: Option<f64>, color: ui.Color) {
+    let track = v.style(ui.Style { bg: .Some(border()), radius: height / 2.0, clip_children: true })
+    let fill = v.style(ui.Style { bg: .Some(color), radius: height / 2.0 })
+    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(height), style: track }) { mut v =>
+        if percent is .Some(p) {
+            let w = width * (p / 100.0).clamp(0.0, 1.0).to_f32()
+            if w > 0.5 { v.rect("fill", ui.Box { w: .Fixed(w), h: .Fixed(height), style: fill }) }
+        }
+    }
+}
+
+/// A label on the left and its figure on the right.
+pub fn fact(mut v: ui.View<Msg>, key: str, label: str, value: str, look: Look) {
+    v.row(key, ui.Box { gap: 12.0, align: .Center, min_h: 26.0 }) { mut v =>
+        v.text("label", label, look.dim)
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        v.text("value", value, look.body)
+    }
+}
+
+pub fn divider(mut v: ui.View<Msg>, key: str) {
+    let line = v.style(ui.Style { bg: .Some(border()) })
+    v.rect(key, ui.Box { h: .Fixed(1.0), style: line })
+}
+
+/// What a panel shows in place of figures it couldn't read.
+pub fn problem(mut v: ui.View<Msg>, what: str, e: syspulse.core.CollectError, look: Look) {
+    v.col("problem", ui.Box { gap: 6.0 }) { mut v =>
+        tag(mut v, "tag", e.label(), warn(), look)
+        v.text("why", what, look.small)
+    }
+}
+
+pub fn waiting(mut v: ui.View<Msg>, look: Look) { v.text("waiting", "Collecting the first readings…", look.dim) }
+
+/// A button with the app's own colours; `on` marks the chosen one of a group.
+pub fn choice(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(if on { elevated() } else { surface() })
+        hover_bg: .Some(elevated())
+        border_w: 1.0
+        border: .Some(if on { accent() } else { border() })
+        radius: 6.0
+        pad: ui.Insets.xy(14.0, 7.0)
+        color: .Some(if on { text() } else { secondary() })
+        font: ui.Font.aligned(14.5, ui.FACE_MEDIUM, .Center)
+    })
+    v.button_box(key, label, .Hug, .Fixed(36.0), st, move msg)
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}

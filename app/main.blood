@@ -1,0 +1,84 @@
+/// Entry point: one worker task that reads the system, and the window loop that asks it to.
+namespace syspulse.app
+
+/// How often to look for an answer while one is due. A reading takes a few milliseconds.
+priv const DRAIN_MS: i64 = 30
+/// The first reading has nothing to compare with, so the second follows after this long.
+priv const SETTLE_MS: i64 = 600
+
+/// Owns the collector. Each request yields one snapshot; closing `requests` ends it. Both channels
+/// hold one item, so nothing piles up behind a slow reading.
+priv fn collect(requests: std.sync.Channel<()>, results: std.sync.Channel<syspulse.core.Snapshot>)
+    needs { std.sys.Fs, std.sys.Clock, syspulse.core.Disks }
+{
+    let c = syspulse.core.Collector.new()
+    loop {
+        requests.recv() catch { std.sync.ChannelClosed => return }
+        if results.send(c.refresh()).is_err() { return }
+    }
+}
+
+priv fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    sh.window_with(ui.app.MAIN, "SysPulse", ui.app.WindowSpec {
+        kind: .Standard { initial_size: ui.app.Size { w: 1180.0, h: 760.0 }, min: .Some(ui.app.Size { w: 760.0, h: 480.0 }) }
+    })
+    // Keeps ticking while paused so the age on screen stays true.
+    sh.every("tick", std.time.seconds(s.interval_s.to_i64()), .Tick)
+    if s.asked { sh.every("drain", std.time.millis(DRAIN_MS), .Drain) }
+    if s.latest is .Some(snap) && snap.seq == 1 { sh.every("settle", std.time.millis(SETTLE_MS), .Tick) }
+}
+
+/// One message: takes a finished reading, asks for the next, then updates the window's own state.
+priv fn handle(mut s: State, move msg: Msg, requests: std.sync.Channel<()>, results: std.sync.Channel<syspulse.core.Snapshot>, mut cmds: ui.Cmds<Msg>)
+    needs { std.sys.Clock }
+{
+    s.now_ns = std.sys.Clock.now()
+    if msg is .Drain {
+        if results.try_recv() is .Ok(snap) {
+            s.asked = false
+            s.receive(move snap)
+        }
+    }
+    if msg is .Find { cmds.focus(search_id()) }
+    let due = if s.paused { msg is .TogglePause } else { msg is .Tick }
+    if due && !s.asked { s.asked = requests.try_send(()).is_ok() }
+    update(mut s, move msg)
+}
+
+/// Runs the window until it closes. Answers false when none could be opened.
+priv fn run_window(mut s: State, requests: std.sync.Channel<()>, results: std.sync.Channel<syspulse.core.Snapshot>) -> bool
+    needs { ui.WindowHost, std.sys.Clock }
+{
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let opened = false
+    s.asked = requests.try_send(()).is_ok()
+    loop {
+        let more = r.next(mut s, shell, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds =>
+            handle(mut s, move msg, requests, results, mut cmds)
+        })
+        if r.open_count() > 0 { opened = true }
+        if !more { return opened }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.tasks.PoolTasks, std.sys.Host, syspulse.core.StatvfsSys, syspulse.core.Disks.Live, ui.WindowHost } {
+        let requests = std.sync.Channel.new<()>(1)
+        let results = std.sync.Channel.new<syspulse.core.Snapshot>(1)
+        let s = State.new(syspulse.core.read_host())
+        let opened = false
+        scope {
+            let worker = fork { collect(requests, results) }
+            opened = run_window(mut s, requests, results)
+            std.sync.Channel.close(requests)
+            std.sync.Channel.close(results)
+            std.tasks.Task.join_ok(move worker)
+        }
+        std.sync.Channel.release(move requests)
+        std.sync.Channel.release(move results)
+        if opened { return 0 }
+        std.sys.Stdio.eprintln("syspulse: couldn't open a window. It needs a Wayland or X11 session and a Vulkan driver.")
+        1
+    }
+}

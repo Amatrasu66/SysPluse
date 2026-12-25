@@ -23,7 +23,7 @@ pub fn CpuTimes.total(t: CpuTimes) -> u64 {
 /// Time the CPU ran nothing. Waiting on I/O counts as idle, as in `top`.
 pub fn CpuTimes.idle_total(t: CpuTimes) -> u64 { t.idle + t.iowait }
 
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub struct CoreTimes {
     pub id: u64
     pub times: CpuTimes

@@ -1,0 +1,227 @@
+namespace syspulse.app
+
+/// One headline figure: label, value, context and its trend.
+priv fn metric(
+    mut v: ui.View<Msg>, key: str, w: f32, label: str, r: Reading, lvl: Level, look: Look,
+    trend: |mut ui.View<Msg>| -> (),
+) {
+    v.col(key, ui.Box { w: .Fixed(w), h: .Fixed(166.0), gap: 5.0, style: look.card }) { mut v =>
+        v.row("top", ui.Box { h: .Fixed(20.0), align: .Center }) { mut v =>
+            v.text("label", label, look.dim)
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            level_tag(mut v, lvl, look)
+        }
+        v.text("value", r.value, look.value)
+        v.text("context", fit_text(r.context, ((w - 2.0 * CARD_PAD) / 6.6).to_u64()), look.small)
+        v.space()
+        trend(mut v)
+    }
+}
+
+/// What a card says, whether or not its source could be read.
+priv struct Reading { value: str = "—", context: str, percent: Option<f64> = .None }
+
+priv fn cpu_reading(snap: syspulse.core.Snapshot) -> Reading {
+    match snap.cpu {
+        .Ok(c) => {
+            let cores = if c.cores.len() == 1 { "1 logical CPU" } else { "${c.cores.len()} logical CPUs" }
+            if c.mhz is .Some(m) { cores.push(" · $m MHz") }
+            Reading { value: syspulse.core.percent_text(c.percent), context: cores, percent: c.percent }
+        }
+        .Err(e) => Reading { context: e.label() }
+    }
+}
+
+priv fn memory_reading(snap: syspulse.core.Snapshot) -> Reading {
+    match snap.memory {
+        .Ok(m) => {
+            let percent = Option.Some(syspulse.core.share(m.used, m.total))
+            let context = "${syspulse.core.bytes_text(m.used)} of ${syspulse.core.bytes_text(m.total)}"
+            Reading { value: syspulse.core.percent_text(percent), context, percent }
+        }
+        .Err(e) => Reading { context: e.label() }
+    }
+}
+
+/// The root filesystem, or the first one listed when `/` isn't.
+priv fn storage_reading(snap: syspulse.core.Snapshot) -> Reading {
+    let disks = match snap.storage { .Ok(d) => d, .Err(e) => return Reading { context: e.label() } }
+    if disks.is_empty() { return Reading { context: "No disk filesystems" } }
+    let at: u64 = 0
+    for i in 0..disks.len() { if disks[i].mount.point == "/" { at = i } }
+    let point = disks[at].mount.point
+    match disks[at].usage {
+        .Known(c) => Reading {
+            value: syspulse.core.percent_text(.Some(c.percent())), percent: .Some(c.percent())
+            context: "${syspulse.core.bytes_text(c.available)} free on $point"
+        }
+        .Remote => Reading { context: "$point is a network mount" }
+        .Failed(e) => Reading { context: "$point: ${e.label()}" }
+    }
+}
+
+priv fn network_card(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, look: Look) {
+    v.col("network", ui.Box { w: .Fixed(w), h: .Fixed(166.0), gap: 5.0, style: look.card }) { mut v =>
+        v.row("top", ui.Box { h: .Fixed(20.0), align: .Center }) { mut v => v.text("label", "Network", look.dim) }
+        if s.interface() is .Some(i) {
+            v.row("rx", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+                v.text("label", "Down", look.dim)
+                v.spacer("gap", .Fill, .Fixed(1.0))
+                v.text("value", syspulse.core.rate_text(i.rx_rate), look.heading)
+            }
+            v.row("tx", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+                v.text("label", "Up", look.dim)
+                v.spacer("gap", .Fill, .Fixed(1.0))
+                v.text("value", syspulse.core.rate_text(i.tx_rate), look.heading)
+            }
+            v.space()
+            v.text("context", "${i.name} · ${i.state}", look.small)
+        } else {
+            v.text("value", "—", look.value)
+            v.text("context", match snap.network { .Ok(_) => "No interfaces besides loopback", .Err(e) => e.label() }, look.small)
+        }
+    }
+}
+
+priv fn swatch(mut v: ui.View<Msg>, key: str, label: str, value: str, color: ui.Color, look: Look) {
+    v.row(key, ui.Box { gap: 10.0, align: .Center, min_h: 24.0 }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(color), radius: 2.0, border_w: 1.0, border: .Some(secondary()) })
+        v.rect("mark", ui.Box { w: .Fixed(10.0), h: .Fixed(10.0), style: st })
+        v.text("label", label, look.dim)
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        v.text("value", value, look.body)
+    }
+}
+
+/// Used, reclaimable and untouched memory as one bar with a key. The three add up to the total.
+pub fn memory_breakdown(mut v: ui.View<Msg>, m: syspulse.core.MemoryMetrics, width: f32, look: Look) {
+    // What is available beyond plainly free pages is what the kernel can take back.
+    let reclaimable = if m.available > m.free { m.available - m.free } else { 0 }
+    let free = m.total - std.num.min(m.total, m.used + reclaimable)
+    let dim_accent = accent().with_alpha(0.45)
+    v.col("breakdown", ui.Box { gap: 6.0 }) { mut v =>
+        let track = v.style(ui.Style { bg: .Some(border()), radius: 5.0, clip_children: true })
+        v.row("bar", ui.Box { w: .Fixed(width), h: .Fixed(12.0), gap: 2.0, style: track }) { mut v =>
+            for (key, part, color) in [("used", m.used, accent()), ("reclaimable", reclaimable, dim_accent)] {
+                let w = width * (syspulse.core.share(part, m.total) / 100.0).to_f32()
+                let st = v.style(ui.Style { bg: .Some(color) })
+                if w > 0.5 { v.rect(key, ui.Box { w: .Fixed(w), h: .Fill, style: st }) }
+            }
+        }
+        v.spacer("space", .Fill, .Fixed(4.0))
+        swatch(mut v, "used", "Used", syspulse.core.bytes_text(m.used), accent(), look)
+        swatch(mut v, "reclaimable", "Reclaimable cache", syspulse.core.bytes_text(reclaimable), dim_accent, look)
+        swatch(mut v, "free", "Free", syspulse.core.bytes_text(free), border(), look)
+    }
+}
+
+priv fn top_processes(mut v: ui.View<Msg>, snap: syspulse.core.Snapshot, w: f32, h: ui.Sizing, look: Look) {
+    v.col("top", ui.Box { w: .Fixed(w), h, gap: 4.0, style: look.card }) { mut v =>
+        v.row("head", ui.Box { align: .Center, h: .Fixed(28.0) }) { mut v =>
+            v.text("title", "Top processes by CPU", look.heading)
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            v.text_box("cpu", "CPU", .Fixed(90.0), .Hug, look.small_right)
+            v.text_box("memory", "Memory", .Fixed(110.0), .Hug, look.small_right)
+        }
+        match snap.processes {
+            .Ok(list) => {
+                let order = syspulse.core.select(list.items, "", syspulse.core.SortOrder { key: .Cpu, descending: true })
+                for i in 0..std.num.min(order.len(), 5) {
+                    let p = list.items[order[i]]
+                    v.row_ix(i, ui.Box { align: .Center, h: .Fixed(30.0) }) { mut v =>
+                        v.text("name", fit_text(p.name, 32), look.body)
+                        v.spacer("gap", .Fill, .Fixed(1.0))
+                        v.text_box("cpu", syspulse.core.percent_text(p.cpu), .Fixed(90.0), .Hug, look.num)
+                        v.text_box("memory", syspulse.core.bytes_text(p.memory), .Fixed(110.0), .Hug, look.num_dim)
+                    }
+                }
+            }
+            .Err(e) => problem(mut v, "The process list couldn't be read from /proc.", e, look)
+        }
+    }
+}
+
+priv fn system_info(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, h: ui.Sizing, look: Look) {
+    let room = ((w - 2.0 * CARD_PAD - 90.0) / 8.0).to_u64()
+    v.col("system", ui.Box { w: .Fixed(w), h, gap: 4.0, style: look.card }) { mut v =>
+        v.row("head", ui.Box { align: .Center, h: .Fixed(28.0) }) { mut v => v.text("title", "System", look.heading) }
+        fact(mut v, "host", "Hostname", fit_text(s.host.hostname ?? "Unavailable", room), look)
+        fact(mut v, "distro", "OS", fit_text(s.host.distro ?? "Unavailable", room), look)
+        fact(mut v, "kernel", "Kernel", fit_text(s.host.kernel ?? "Unavailable", room), look)
+        fact(mut v, "uptime", "Uptime", match snap.system { .Ok(m) => syspulse.core.uptime_text(m.uptime_s), .Err(e) => e.label() }, look)
+    }
+}
+
+priv fn card(mut v: ui.View<Msg>, i: u64, s: State, snap: syspulse.core.Snapshot, w: f32, look: Look) {
+    let trend = ui.Size { w: w - 2.0 * CARD_PAD, h: 34.0 }
+    match i {
+        0 => {
+            let r = cpu_reading(snap)
+            metric(mut v, "cpu", w, "CPU", r, cpu_level(r.percent), look) { mut v => sparkline(mut v, "trend", s, s.cpu, 100.0, trend, accent()) }
+        }
+        1 => {
+            let r = memory_reading(snap)
+            metric(mut v, "memory", w, "Memory", r, memory_level(r.percent), look) { mut v => sparkline(mut v, "trend", s, s.memory, 100.0, trend, accent()) }
+        }
+        2 => {
+            let r = storage_reading(snap)
+            let lvl = storage_level(r.percent)
+            metric(mut v, "storage", w, "Storage", r, lvl, look) { mut v => bar(mut v, "usage", trend.w, 8.0, r.percent, lvl.color()) }
+        }
+        _ => network_card(mut v, s, snap, w, look)
+    }
+}
+
+pub fn swap_text(m: syspulse.core.MemoryMetrics) -> str {
+    if m.swap_total == 0 { return "None configured" }
+    "${syspulse.core.bytes_text(m.swap_used)} of ${syspulse.core.bytes_text(m.swap_total)}"
+}
+
+priv fn cpu_history(mut v: ui.View<Msg>, s: State, w: f32, look: Look) {
+    v.col("history", ui.Box { w: .Fixed(w), h: .Fixed(232.0), gap: 12.0, style: look.card }) { mut v =>
+        v.text("title", "CPU history", look.heading)
+        percent_chart(mut v, "chart", s, s.cpu, w - 2.0 * CARD_PAD, 122.0, look)
+    }
+}
+
+priv fn memory_panel(mut v: ui.View<Msg>, snap: syspulse.core.Snapshot, w: f32, look: Look) {
+    v.col("in_use", ui.Box { w: .Fixed(w), h: .Fixed(232.0), gap: 14.0, style: look.card }) { mut v =>
+        v.text("title", "Memory in use", look.heading)
+        match snap.memory {
+            .Ok(m) => {
+                memory_breakdown(mut v, m, w - 2.0 * CARD_PAD, look)
+                fact(mut v, "swap", "Swap", swap_text(m), look)
+            }
+            .Err(e) => problem(mut v, "Memory figures couldn't be read from /proc/meminfo.", e, look)
+        }
+    }
+}
+
+pub fn overview(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, look: Look) {
+    // Two rows of cards, and one column of panels, once there isn't room for more.
+    let narrow = w < 760.0
+    let per_row: u64 = if narrow { 2 } else { 4 }
+    let card_w = (w - GAP * (per_row - 1).to_f32()) / per_row.to_f32()
+    for r in 0..4 / per_row {
+        v.row_at("cards", r, ui.Box { gap: GAP }) { mut v =>
+            for i in r * per_row..(r + 1) * per_row { card(mut v, i, s, snap, card_w, look) }
+        }
+    }
+    if narrow {
+        cpu_history(mut v, s, w, look)
+        memory_panel(mut v, snap, w, look)
+        top_processes(mut v, snap, w, .Hug, look)
+        system_info(mut v, s, snap, w, .Hug, look)
+        return
+    }
+    let left = ((w - GAP) * 0.6).floor()
+    let right = w - GAP - left
+    v.row("middle", ui.Box { gap: GAP }) { mut v =>
+        cpu_history(mut v, s, left, look)
+        memory_panel(mut v, snap, right, look)
+    }
+    v.row("bottom", ui.Box { gap: GAP, h: .Fixed(226.0) }) { mut v =>
+        top_processes(mut v, snap, left, .Fill, look)
+        system_info(mut v, s, snap, right, .Fill, look)
+    }
+}

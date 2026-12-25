@@ -1,0 +1,172 @@
+/// What the window knows and how messages change it. Nothing here touches the host.
+namespace syspulse.app
+
+pub const VERSION: str = "0.1.0"
+pub const BLOOD_VERSION: str = "0.0.23"
+
+/// The refresh intervals offered in Settings, in seconds.
+pub const INTERVALS: [u64; 3] = [1, 2, 5]
+
+@derive(Copy, Eq, Show)
+pub enum Page { Overview, Cpu, Memory, Processes, Storage, Network, Settings }
+
+pub const PAGES: [Page; 7] = [.Overview, .Cpu, .Memory, .Processes, .Storage, .Network, .Settings]
+
+pub fn Page.title(p: Page) -> str {
+    match p {
+        .Overview => "Overview"
+        .Cpu => "CPU"
+        .Memory => "Memory"
+        .Processes => "Processes"
+        .Storage => "Storage"
+        .Network => "Network"
+        .Settings => "Settings"
+    }
+}
+
+pub enum Msg {
+    /// Time for a new reading.
+    Tick
+    /// Look for the worker's answer.
+    Drain
+    Show { page: Page }
+    Sort { key: syspulse.core.SortKey }
+    Query { text: str }
+    Interval { seconds: u64 }
+    TogglePause
+    /// Go to the process search box; `main` moves the focus.
+    Find
+    Pick { name: str }
+}
+
+/// One interface's rates, aligned with the newest end of `State.times`.
+pub struct NetHistory {
+    pub name: str
+    pub rx: syspulse.core.History
+    pub tx: syspulse.core.History
+}
+
+pub struct State {
+    pub host: syspulse.core.HostInfo
+    pub latest: Option<syspulse.core.Snapshot> = .None
+    /// Monotonic time of the last message, for judging how old `latest` is.
+    pub now_ns: u64 = 0
+    /// When each history entry was taken, in seconds on the monotonic clock.
+    pub times: syspulse.core.History
+    pub cpu: syspulse.core.History
+    pub memory: syspulse.core.History
+    pub nets: Vec<NetHistory> = []
+    pub page: Page = .Overview
+    pub order: syspulse.core.SortOrder = syspulse.core.SortOrder {}
+    pub query: str = ""
+    pub interval_s: u64 = 2
+    pub paused: bool = false
+    /// A reading was requested and hasn't arrived.
+    pub asked: bool = false
+    /// The interface chosen on the Network page; `.None` follows the default route.
+    pub picked: Option<str> = .None
+}
+
+pub fn State.new(move host: syspulse.core.HostInfo) -> State {
+    State {
+        host: move host
+        times: syspulse.core.History.new()
+        cpu: syspulse.core.History.new()
+        memory: syspulse.core.History.new()
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Status { Starting, Live, Paused, Stale }
+
+/// Whole seconds since the last refresh finished.
+pub fn State.age_s(s: State) -> u64 {
+    let .Some(snap) = s.latest else { return 0 }
+    if s.now_ns <= snap.at_ns { 0 } else { (s.now_ns - snap.at_ns) / 1_000_000_000 }
+}
+
+pub fn State.status(s: State) -> Status {
+    if s.paused { return .Paused }
+    if s.latest.is_none() { return .Starting }
+    if s.age_s() > s.interval_s * 3 { .Stale } else { .Live }
+}
+
+/// Marks a gap, so a chart doesn't join samples from either side of a pause.
+priv fn State.break_histories(mut s: State) {
+    s.times.push(.None)
+    s.cpu.push(.None)
+    s.memory.push(.None)
+    for n in mut s.nets { n.rx.push(.None); n.tx.push(.None) }
+}
+
+pub fn State.receive(mut s: State, move snap: syspulse.core.Snapshot) {
+    s.times.push(.Some(snap.at_ns.to_f64() / 1.0e9))
+    s.cpu.push(match snap.cpu { .Ok(c) => c.percent, .Err(_) => .None })
+    let used: Option<f64> = match snap.memory { .Ok(m) => .Some(syspulse.core.share(m.used, m.total)), .Err(_) => .None }
+    s.memory.push(used)
+    if snap.network is .Ok(net) {
+        let kept: Vec<NetHistory> = []
+        for i in net.interfaces {
+            let entry = NetHistory { name: i.name.clone(), rx: syspulse.core.History.new(), tx: syspulse.core.History.new() }
+            for old in s.nets { if old.name == i.name { entry = old.clone() } }
+            entry.rx.push(i.rx_rate)
+            entry.tx.push(i.tx_rate)
+            kept.push(move entry)
+        }
+        s.nets = move kept
+    } else {
+        for n in mut s.nets { n.rx.push(.None); n.tx.push(.None) }
+    }
+    s.latest = .Some(move snap)
+}
+
+/// The interface the network figures are about: the user's pick while it exists, then the default
+/// route's, then the first that is up, then any.
+pub fn State.interface(s: State) -> Option<syspulse.core.InterfaceMetrics> {
+    let .Some(snap) = s.latest else { return .None }
+    let .Ok(net) = snap.network else { return .None }
+    let best: Option<u64> = .None
+    let best_rank: u64 = 0
+    for k in 0..net.interfaces.len() {
+        let i = net.interfaces[k]
+        let named = Option.Some(i.name)
+        let rank: u64 = if named == s.picked { 4 } else if named == net.primary { 3 } else if i.state == "up" { 2 } else { 1 }
+        if rank > best_rank { best = .Some(k); best_rank = rank }
+    }
+    .Some(net.interfaces[best?].clone())
+}
+
+/// Everything but talking to the worker, which `main` does for `.Tick` and `.Drain`.
+pub fn update(mut s: State, move msg: Msg) {
+    match move msg {
+        .Tick | .Drain => {}
+        .Find => s.page = .Processes
+        .Show { page } => s.page = page
+        .Sort { key } => {
+            // Text and PIDs read best ascending, figures largest first.
+            let largest_first = key == .Cpu || key == .Memory
+            let descending = if s.order.key == key { !s.order.descending } else { largest_first }
+            s.order = syspulse.core.SortOrder { key, descending }
+        }
+        .Query { text } => s.query = text
+        .Interval { seconds } => s.interval_s = seconds
+        .TogglePause => {
+            s.paused = !s.paused
+            if s.paused { s.break_histories() }
+        }
+        .Pick { name } => s.picked = .Some(name)
+    }
+}
+
+/// How full or busy something is, in words so colour is never the only cue.
+@derive(Copy, Eq, Show)
+pub enum Level { Normal, High, Critical }
+
+pub fn level(percent: Option<f64>, high: f64, critical: f64) -> Level {
+    let .Some(p) = percent else { return .Normal }
+    if p >= critical { .Critical } else if p >= high { .High } else { .Normal }
+}
+
+pub fn cpu_level(p: Option<f64>) -> Level { level(p, 85.0, 95.0) }
+pub fn memory_level(p: Option<f64>) -> Level { level(p, 80.0, 92.0) }
+pub fn storage_level(p: Option<f64>) -> Level { level(p, 80.0, 92.0) }

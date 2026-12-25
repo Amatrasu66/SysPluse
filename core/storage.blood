@@ -109,7 +109,6 @@ pub fn disk_mounts(move mounts: Vec<Mount>) -> Vec<FilesystemInfo> {
 }
 
 /// glibc's 64-bit `struct statvfs`.
-@derive(Copy)
 @repr(C)
 pub struct StatvfsRaw {
     pub bsize: u64 = 0

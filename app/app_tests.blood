@@ -1,0 +1,209 @@
+/// The window without a window: the same `draw` and `update` over a headless scene.
+namespace syspulse.app
+
+priv fn proc(pid: u64, name: str, cpu: f64, memory: u64) -> syspulse.core.ProcessInfo {
+    syspulse.core.ProcessInfo { pid, name: name.clone(), user: .Some("ada"), state: 'S', cpu: .Some(cpu), memory }
+}
+
+priv fn iface(name: str, state: str, rx: Option<f64>) -> syspulse.core.InterfaceMetrics {
+    syspulse.core.InterfaceMetrics { name: name.clone(), rx_total: 1000, tx_total: 500, rx_rate: rx, tx_rate: rx, state: state.clone() }
+}
+
+priv const GIB: u64 = 1_073_741_824
+
+priv fn reading(seq: u64, cpu: Option<f64>) -> syspulse.core.Snapshot {
+    syspulse.core.Snapshot {
+        seq, at_ns: seq * 2_000_000_000, took_ns: 1000
+        cpu: .Ok(syspulse.core.CpuMetrics { percent: cpu, cores: [syspulse.core.CoreUse { id: 0, percent: cpu }, syspulse.core.CoreUse { id: 1, percent: cpu }], mhz: .Some(2300) })
+        memory: .Ok(syspulse.core.MemoryMetrics {
+            total: 16 * GIB, available: 12 * GIB, used: 4 * GIB, free: 9 * GIB, cached: 3 * GIB, swap_total: 0, swap_used: 0, estimated: false
+        })
+        network: .Ok(syspulse.core.NetworkMetrics { interfaces: [iface("eth0", "down", .Some(0.0)), iface("wlan0", "up", .Some(2048.0))], primary: .Some("wlan0") })
+        storage: .Ok([
+            syspulse.core.FilesystemInfo {
+                mount: syspulse.core.Mount { device: "/dev/sda2", point: "/", kind: "ext4" }
+                usage: .Known(syspulse.core.Capacity { total: 100 * GIB, used: 93 * GIB, available: 7 * GIB })
+            }
+            syspulse.core.FilesystemInfo { mount: syspulse.core.Mount { device: "nas:/x", point: "/mnt/nas", kind: "nfs4" }, usage: .Remote }
+        ])
+        processes: .Ok(syspulse.core.ProcessList { items: [proc(1, "init", 0.0, 9), proc(42, "firefox", 31.0, 900), proc(7, "kitty", 2.0, 80)], unreadable: 0 })
+        system: .Ok(syspulse.core.SystemMetrics { uptime_s: 3700, load: .Some((0.5, 0.25, 0.1)) })
+    }
+}
+
+priv fn host() -> syspulse.core.HostInfo {
+    syspulse.core.HostInfo { hostname: .Some("box"), kernel: .Some("6.1"), arch: .Some("x86_64"), distro: .Some("Arch Linux"), cpu_model: .Some("i5") }
+}
+
+priv fn failed(e: syspulse.core.CollectError) -> syspulse.core.Snapshot {
+    syspulse.core.Snapshot {
+        seq: 1, at_ns: 0, took_ns: 0, cpu: .Err(e), memory: .Err(e), network: .Err(e), storage: .Err(e), processes: .Err(e), system: .Err(e)
+    }
+}
+
+/// Draws `s` at `w` by `h` and returns every string on screen, run together.
+priv fn screen(s: State, w: f32, h: f32) -> str {
+    let scene = ui.Scene.open<Msg>(4096, w, h)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    std.text.from_utf8_lossy(scene.slab.v.decl.bytes)
+}
+
+test "every page draws before the first reading, and says it is waiting" {
+    let s = State.new(host())
+    for p in PAGES {
+        s.page = p
+        let text = screen(s, 1180.0, 760.0)
+        assert text.contains(p.title())
+        assert text.contains("Starting")
+        if p != .Settings { assert text.contains("Collecting the first readings") }
+    }
+}
+
+test "every page draws a full reading at the default, a small and a television size" {
+    let s = State.new(host())
+    s.receive(reading(1, .None))
+    s.receive(reading(2, .Some(37.5)))
+    s.receive(reading(3, .Some(41.0)))
+    s.now_ns = 6_100_000_000
+    let expect: [(Page, [str; 3]); 7] = [
+        (.Overview, ["41.0%", "Arch Linux", "firefox"])
+        (.Cpu, ["41.0%", "CPU 1", "2300 MHz"])
+        (.Memory, ["25.0%", "Reclaimable cache", "MemAvailable"])
+        (.Processes, ["42", "ada", "Sleeping"])
+        (.Storage, ["93.0%", "Critical", "Network mount"])
+        (.Network, ["2.0 KiB/s", "wlan0", "Default route"])
+        (.Settings, ["5 seconds", VERSION, BLOOD_VERSION])
+    ]
+    for (page, words) in expect {
+        s.page = page
+        for (w, h) in [(1180.0f32, 760.0f32), (760.0, 480.0), (1920.0, 1080.0)] {
+            let text = screen(s, w, h)
+            assert text.contains("Live, every 2 s")
+            for word in words { assert text.contains(word) }
+        }
+    }
+}
+
+test "a source that can't be read is named, never drawn as zero" {
+    let s = State.new(host())
+    s.receive(failed(.Denied))
+    for p in PAGES {
+        s.page = p
+        let text = screen(s, 1180.0, 760.0)
+        if p != .Settings { assert text.contains("Permission denied") }
+        assert !text.contains("0.0%")
+    }
+    assert s.cpu.known() == 0 && s.memory.known() == 0
+}
+
+test "the header tells live, paused and stalled apart" {
+    let s = State.new(host())
+    assert s.status() == .Starting
+    s.receive(reading(1, .None))
+    s.now_ns = 4_000_000_000
+    assert s.status() == .Live && s.age_s() == 2
+    s.now_ns = 12_000_000_000
+    assert s.status() == .Stale
+    assert screen(s, 1180.0, 760.0).contains("Updated 10 s ago")
+    update(mut s, .TogglePause)
+    assert s.status() == .Paused
+    assert screen(s, 1180.0, 760.0).contains("Resume")
+}
+
+priv fn on_test(mut s: State, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    update(mut s, move m)
+    move cmds
+}
+
+test "clicking and typing drive the process table" {
+    let s = State.new(host())
+    s.receive(reading(1, .Some(5.0)))
+    let scene = ui.Scene.open<Msg>(4096, 1180.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Activate { id: ui.key("root").child("sidebar").child("Processes").child("go") }, draw, on_test)
+    assert s.page == .Processes
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let head = ui.key("root").child("main").child("processes").child("table").child("head")
+    scene.input_with(mut s, .Activate { id: head.child("Name") }, draw, on_test)
+    assert s.order.key == .Name && !s.order.descending
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Activate { id: head.child("Name") }, draw, on_test)
+    assert s.order.descending
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Focus { id: search_id() }, draw, on_test)
+    scene.input_with(mut s, .Commit { text: "fire" }, draw, on_test)
+    assert s.query == "fire"
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let text = std.text.from_utf8_lossy(scene.slab.v.decl.bytes)
+    assert text.contains("1 of 3 processes") && text.contains("firefox") && !text.contains("kitty")
+}
+
+test "sorting starts with the useful end and flips on a second click" {
+    let s = State.new(host())
+    update(mut s, .Sort { key: .Memory })
+    assert s.order.descending
+    update(mut s, .Sort { key: .Pid })
+    assert !s.order.descending
+    update(mut s, .Sort { key: .Pid })
+    assert s.order.descending
+}
+
+priv fn shown_name(s: State) -> str { if s.interface() is .Some(i) { i.name } else { "" } }
+
+test "the shown interface is the pick, then the default route, then one that is up" {
+    let s = State.new(host())
+    assert s.interface().is_none()
+    s.receive(reading(1, .None))
+    assert shown_name(s) == "wlan0"
+    update(mut s, .Pick { name: "eth0" })
+    assert shown_name(s) == "eth0"
+    // A picked interface that has gone away doesn't leave the page empty.
+    update(mut s, .Pick { name: "usb0" })
+    assert shown_name(s) == "wlan0"
+}
+
+test "histories stay bounded and line up however long it runs" {
+    let s = State.new(host())
+    for i in 1..400u64 { s.receive(reading(i, .Some(i.to_f64() / 10.0))) }
+    assert s.cpu.len() == syspulse.core.HISTORY_CAP && s.times.len() == syspulse.core.HISTORY_CAP
+    assert s.nets.len() == 2 && s.nets[0].rx.len() == syspulse.core.HISTORY_CAP
+    assert s.cpu.at(s.cpu.len() - 1) == .Some(39.9)
+    update(mut s, .TogglePause)
+    assert s.cpu.at(s.cpu.len() - 1) == .None
+    s.page = .Network
+    assert screen(s, 1180.0, 760.0).contains("Paused")
+}
+
+test "rate axes step 1, 2, 5 in binary units" {
+    assert nice_rate(0.0) == 10240.0
+    assert nice_rate(11000.0) == 20480.0
+    assert nice_rate(600.0 * 1024.0) == 1048576.0
+    assert nice_rate(3.0 * 1048576.0) == 5.0 * 1048576.0
+}
+
+test "long names keep what tells them apart" {
+    assert fit_text("short", 10) == "short"
+    assert fit_text("a-very-long-name", 8) == "a-very-…"
+    assert fit_text("ééééé", 4) == "ééé…"
+    assert fit_mono("/dev/mapper/luks-0f3a", 1000.0, 14.0) == "/dev/mapper/luks-0f3a"
+    let cut = fit_mono("/dev/mapper/luks-0f3a9c71-root", 130.0, 14.0)
+    assert std.text.char_count(cut) == 14 && cut.starts_with("/dev") && cut.ends_with("-root")
+}
+
+test "the ui package's layout linter finds nothing to complain about on any page" {
+    let s = State.new(host())
+    for i in 1..200u64 { s.receive(reading(i, .Some(i.to_f64() / 10.0))) }
+    let found = ""
+    for page in PAGES {
+        for (w, h) in [(1180.0f32, 760.0f32), (760.0, 480.0), (1920.0, 1080.0)] {
+            s.page = page
+            let scene = ui.Scene.open<Msg>(4096, w, h)
+            let sh = ui.FakeShell {}
+            let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+            for f in ui.lint_layout(scene, ui.LayoutLintConfig {}) { found.push("${page.title()} at $w: ${f.rule} ${f.detail}\n") }
+        }
+    }
+    assert found == ""
+}

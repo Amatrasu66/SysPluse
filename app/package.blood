@@ -1,0 +1,12 @@
+/// The SysPulse window: pages, state and the background worker around `syspulse.core`.
+Package {
+    name: "syspulse.app"
+    entry: "syspulse.app.main"
+    caps: [.Fs, .Clock, .Scheduler, .Stdio, .Process]
+    test_caps: [.Fs, .Clock, .Scheduler]
+    deps: [
+        Dep { name: "syspulse.core", caps: [.Fs, .Clock], allow_ffi: true }
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.app", allow_ffi: true }
+    ]
+}
