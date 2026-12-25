@@ -10,15 +10,16 @@
 - [x] Bounded histories, one background worker, clean exit
 - [x] Tests, lint, screenshots and documentation
 - [x] One-command build with pinned dependencies
+- [x] Redesign around one recorder strip, one file per page, bundled B612
+- [x] MIT License and contributing guide
 
 ## Next
 - [ ] Run the target machine checklist in [docs/testing.md](docs/testing.md)
-- [ ] Choose a license
 - [ ] Redraw only when a reading arrives; the timers currently cause extra frames
 - [ ] Lay out only the visible process rows (`v.list`)
 
 ## Later
-- [ ] Hover readout on charts
+- [ ] Hover readout on strips
 - [ ] Disk I/O, temperatures, battery
 - [ ] Remember settings
 - [ ] Use `ui` as a normal dependency once a Blood release builds it on Linux

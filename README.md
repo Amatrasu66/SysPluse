@@ -2,23 +2,27 @@
 
 A native Linux system monitor written in [Blood](https://github.com/anomalyco/blood).
 
-![The SysPulse overview page: CPU, memory, storage and network cards, a CPU history chart, a memory breakdown, the busiest processes and system details](docs/screenshots/overview.png)
+![The SysPulse overview: CPU, memory and network traces on one strip with a shared clock, a storage bar, the busiest processes and a memory breakdown](docs/screenshots/overview.png)
 
-SysPulse opens a real desktop window on Wayland or X11, draws it on the GPU, and reads everything itself from `/proc`, `/sys` and `statvfs`. There is no browser engine, no helper program and no network access.
+SysPulse records CPU, memory and network on one strip with one clock, so you can see what happened together. It opens a real window on Wayland or X11, draws it on the GPU, and reads `/proc`, `/sys` and `statvfs` itself. It has no browser engine, runs no helper programs and makes no network connections.
 
-> **Status:** 0.1.0, early. Built and run on Ubuntu 24.04 in a cloud VM with a software GPU driver. **Not yet tested on Arch, Niri or real graphics hardware**; [docs/testing.md](docs/testing.md) has the checklist for that.
+It is free and open source under the [MIT License](LICENSE).
+
+> **Status:** 0.2.0, early. Built and run on Ubuntu 24.04 in a cloud VM with a software GPU driver. **Not yet tested on Arch, Niri or real graphics hardware**; [docs/testing.md](docs/testing.md) has the checklist for that.
 
 ## What it does
 
-- **Overview:** CPU, memory, storage and network at a glance, CPU history, a memory breakdown, the busiest processes, hostname, OS, kernel and uptime
-- **CPU:** total use with history, every logical CPU, model, average clock and load average
-- **Memory:** used, available, cached and swap, with history and an explanation of the calculation
+- **Overview:** CPU, memory and network traces on a shared clock, storage, the busiest processes and what memory is used for
+- **CPU:** the full trace with its peak, every logical CPU, average clock and load average
+- **Memory:** the full trace, a breakdown with swap, and how the figure is counted
 - **Processes:** search by name, PID or user (Ctrl+F) and sort by any column. It is read-only: there is no kill button.
-- **Storage:** every mounted disk filesystem with its usage, device and type
-- **Network:** separate receive and send rates and history for the interface you choose
-- **Settings:** refresh every 1, 2 or 5 seconds, or pause
+- **Storage:** every mounted disk filesystem with its use, device and type
+- **Network:** received data above the line and sent data below it, on one scale, for the interface you choose
+- **Settings:** read the system every 1, 2 or 5 seconds
 
-When something can't be read, the page says so instead of showing zero. The header always tells you whether the figures are live, paused or no longer updating.
+The sidebar keeps the CPU, memory, process and storage figures in view on every page.
+
+When something can't be read, the page says so instead of showing zero. The header says whether the figures are live, paused or no longer updating. The pen at the end of each trace lifts while you are paused.
 
 | | |
 |---|---|
@@ -62,7 +66,7 @@ cd SysPluse
 
 `tools/build.sh` fetches two pinned dependencies into the project folder the first time (Blood's own `ui` sources and the official `wgpu-native` release, checked by commit and SHA-256), then builds `./syspulse`. It installs nothing system-wide. If your default `clang` is older than 19, set `SYSPULSE_CLANG=clang-19`.
 
-The binary finds `wgpu-native` inside the project folder, so keep that folder where you built it.
+The binary finds `wgpu-native` inside the project folder, and its font in `assets/`, so keep that folder where you built it. You can start `syspulse` from anywhere, including through a link.
 
 ## How the figures are calculated
 
@@ -75,7 +79,7 @@ The binary finds `wgpu-native` inside the project folder, so keep that folder wh
 | Storage % | `/proc/self/mounts`, `statvfs` | Used ÷ (used + available to you), as `df` does it |
 | Network rate | `/proc/net/dev` | Bytes ÷ time between two readings |
 
-The first reading has nothing to compare with, so rates show "—" for well under a second. Charts keep the last 120 readings and leave a gap where there was no data.
+The first reading has nothing to compare with, so rates show "—" for well under a second. Strips keep the last 120 readings and leave a gap where there was no data.
 
 ## Architecture
 
@@ -98,11 +102,11 @@ blood test app core
 blood lint app core probe
 ```
 
-Last run in the cloud VM: 54 tests passed (43 data engine, 11 window), with no lint findings. The figures were also compared with `free`, `df`, `ps` and sysfs under load. See [docs/testing.md](docs/testing.md).
+Last run in the cloud VM: 58 tests passed (43 data engine, 15 window), with no lint findings. The figures were also compared with `free`, `df`, `ps` and sysfs under load. See [docs/testing.md](docs/testing.md).
 
 ## Performance
 
-Measured in the VM at the default size and 2-second refresh: about 3.4% of one CPU core and 149 MB of resident memory. Drawing there runs on the CPU (Mesa llvmpipe), which accounts for nearly all of that time; expect different numbers with a real GPU. One reading of about 90 processes takes about 1 ms.
+Measured in the VM at the default size and 2-second refresh: about 2.8% of one CPU core (three 12-second runs) and 145 MB of resident memory. Drawing there runs on the CPU (Mesa llvmpipe), which accounts for nearly all of that time; expect different numbers with a real GPU. One reading of about 90 processes takes about 1 ms.
 
 ## Known limitations
 
@@ -120,10 +124,12 @@ The full list is in [docs/known-limitations.md](docs/known-limitations.md).
 3. Disk I/O rates and temperatures
 4. Remember settings
 
-## Development
+## Contributing
 
-Work on a branch, keep `core/` free of UI code, and run the three commands above before committing. The specification is in [docs/spec/](docs/spec/), progress in [tasks.md](tasks.md) and the current state in [handoff.md](handoff.md).
+You're welcome to use, change and share SysPulse, and to send changes back. [CONTRIBUTING.md](CONTRIBUTING.md) explains how. The design is described in [docs/spec/DESIGN_SPEC.md](docs/spec/DESIGN_SPEC.md) and planned work is in [tasks.md](tasks.md).
 
 ## License
 
-No license has been chosen yet, so all rights are reserved. The fetched dependencies keep their own licenses.
+SysPulse is released under the [MIT License](LICENSE). Contributions are accepted under the same terms.
+
+The bundled typeface is [B612](https://github.com/polarsys/b612), made for reading aircraft cockpit displays. It has its own license, the [SIL Open Font License](assets/fonts/B612-OFL.txt). Blood's packages and `wgpu-native`, which the build downloads, keep theirs.

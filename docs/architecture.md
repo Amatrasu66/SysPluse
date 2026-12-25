@@ -5,9 +5,23 @@
 | Path | Package | Job |
 |---|---|---|
 | `core/` | `syspulse.core` | Parsers, calculations, collector, text formatting. No UI. |
-| `app/` | `syspulse.app` | State, pages, charts, event loop, entry point |
+| `app/` | `syspulse.app` | State, pages, strips, event loop, entry point |
 | `probe/` | `syspulse.probe` | Prints two readings in a terminal, for comparing with other tools |
 | `pkg/` | Blood's `ui`, `abi`, `verify` | Fetched unmodified by `tools/fetch-blood-ui.sh`; not committed |
+
+## Inside `app/`
+
+| File | Holds |
+|---|---|
+| `main.blood` | The worker, the timers, the font and shutdown |
+| `state.blood` | Everything the window knows, and how messages change it |
+| `reading.blood` | What each source says in one line: its figure, context and warning level |
+| `strip.blood` | Traces, the pen, the time axis and the shared column widths |
+| `theme.blood` | Colours, type and small pieces |
+| `view.blood` | Sidebar, header and choosing the page |
+| `overview`, `cpu`, `memory`, `processes`, `storage`, `network`, `settings` | One page each |
+
+`Reading` is the only place that decides what counts as high or critical, so the sidebar, the overview and the detail pages can't disagree.
 
 ## One reading
 
@@ -30,7 +44,7 @@ On a system with one CPU, Blood's task pool has a single slot that only a waitin
 
 **Services for the host.** Files, the clock and disk sizes are Blood services. Tests swap in an in-memory `/proc`, a hand-driven clock and made-up disks, and run whole refreshes.
 
-**Time on the x axis is real time.** Samples are placed by when they were taken, so changing the interval or pausing doesn't distort a chart.
+**Time on the x axis is real time.** Samples are placed by when they were taken, so changing the interval or pausing doesn't distort a strip.
 
 ## Privacy
 

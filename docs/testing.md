@@ -8,27 +8,31 @@ blood test app core
 blood lint app core probe
 ```
 
-Last result, in the cloud VM: 54 passed, 0 failed, 0 lint findings.
+Last result, in the cloud VM: 58 passed, 0 failed, 0 lint findings.
 
 - **`core/`, 43 tests:** every parser with normal, odd and broken input; CPU, process and network deltas including counter resets and reused PIDs; sorting and search; whole refreshes against an in-memory `/proc`, including permission errors and vanished files.
-- **`app/`, 11 tests:** every page drawn without a window at three sizes, before the first reading, with data and with every source failing; clicks and typing through the real event path; live, paused and stalled states; bounded histories; and the `ui` package's own layout linter on every page.
+- **`app/`, 15 tests:** every page drawn without a window at three sizes, before the first reading, with data and with every source failing; clicks and typing through the real event path; live, paused and stalled states; bounded histories; warning thresholds; peaks; the process table fitting every width; and the `ui` package's own layout linter on every page.
 
 ## By hand in the cloud VM
+
+These are for 0.2.0 unless a row says otherwise.
 
 | Check | Result |
 |---|---|
 | Real window on X11 (Xvfb), all seven pages by mouse | Works |
-| Real window on Wayland (headless Sway), Ctrl+F and typing | Works. Sway sees app ID `syspulse`. |
+| Real window on Wayland (headless Sway), Ctrl+F and typing (typing in 0.1.0) | Works. Sway sees app ID `syspulse`. |
 | Mouse on Wayland | **Not tested**: the headless session has no pointer |
 | Sizes 760×480, 1180×760, 1920×1080, and 2× scale | Works |
 | Search, sort, scroll, pause and resume, change interval | Works |
-| Closing at 0.1 to 0.7 s after opening, 8 times | Exit code 0 in under 60 ms each time |
-| Restricted to one CPU | Works, after a fix this test led to |
-| No display | Clear message, exit code 1, after a fix this test led to |
-| No Vulkan driver | `wgpu-native` aborts with "Failed to create surface" |
-| 2 minutes at 1-second refresh, 2× scale | Memory 182 MB at the start, 189 MB at the end |
+| Closing 0 to 3 s after opening, 18 times on four CPUs and 18 on one | Exit code 0 every time, after a fix this test led to |
+| Restricted to one CPU | Works |
+| Started from another folder and through a symbolic link | Works, with its font |
+| Font file missing | Falls back to the system sans-serif |
+| No display | Clear message, exit code 1 |
+| No Vulkan driver (0.1.0) | `wgpu-native` aborts with "Failed to create surface" |
+| 2 minutes at 1-second refresh, 2× scale (0.1.0) | Memory 182 MB at the start, 189 MB at the end |
 
-Figures compared under a deliberate load:
+Figures compared under a deliberate load, with 0.1.0:
 
 | Figure | SysPulse | Reference |
 |---|---|---|
@@ -53,7 +57,7 @@ Nothing below has been done yet.
 6. Compare with `free -b`, `df -B1 /`, `ps aux --sort=-%cpu | head` and `ip -s link`.
 7. Download something large and watch the Network page. Unplug or switch the network and check that the page recovers.
 8. On the CPU page, "Average clock now" should show a value on real hardware.
-9. Pause, wait ten seconds and resume. The chart should show a gap.
+9. Pause, wait ten seconds and resume. The pens should lift while it's paused, and the strip should show a gap after.
 10. Suspend and resume the laptop. Figures should settle within two refreshes.
 11. Close the window, then run `pgrep syspulse`. It should print nothing.
 12. Leave it on Overview for a minute and note its own CPU and memory on the Processes page.

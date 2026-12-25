@@ -16,9 +16,10 @@
 
 ## Interface
 - Settings and the chosen interface last until the window closes.
-- Charts have no hover readout.
+- Strips have no hover readout.
 - Every process row is laid out on each refresh. This was tested with about 90 processes, not thousands.
-- Digits in tables have equal width. In the large figures that depends on your system's sans-serif font.
+- In a narrow window the process table leaves out User and State. Search still finds processes by user.
+- B612 covers Latin text. Process names in other scripts use a system font.
 - The interface is in English with a dark theme only.
 
 ## Platform

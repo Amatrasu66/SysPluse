@@ -1,43 +1,39 @@
 # DESIGN_SPEC.md — SysPulse Visual & Interaction Design
 
+Revised for 0.2.0. The recorder replaced the original blue card dashboard at the owner's request.
+
 ## Direction
 
-A premium, restrained technical desktop utility. It should look like a carefully designed Linux application, not a generic SaaS admin template.
+A multi-channel chart recorder. Readings are pens on one strip with one clock, so what happened together lines up.
 
-Keywords:
-- Dark graphite surfaces.
-- High information density without clutter.
-- Clear typography and alignment.
-- Subtle borders and restrained accent.
-- Functional charts, not decorative charts.
-- No glassmorphism overload, neon glow, excessive gradients or oversized rounded cards.
-- Readable at 1920×1080 and smaller windows.
+- **For:** someone asking "what is this computer busy with?", at a desk or across a room.
+- **Character:** exact, unhurried, candid.
+- **One system:** every reading is a name, a strip and a figure, in the same three columns on every page.
+- **Signature:** the pen at the live edge of each trace. It lifts when readings pause.
+- **Not:** a grid of cards, gradients, glows, sparklines as filler, decorative icons, uppercase labels.
 
 ## Color tokens
 
-Approximate values; validate contrast after rendering.
+Neutral graphite. Pages sit on the panel, and live data sits in recessed wells.
 
-- App background: `#101216`
-- Sidebar: `#15191F`
-- Main surface: `#1A1F27`
-- Elevated surface: `#202630`
-- Border: `#2B3440`
-- Primary text: `#E8ECF2`
-- Secondary text: `#9AA6B2`
-- Muted text: `#6F7B88`
-- Primary accent: `#70A7FF`
-- Normal: `#52C99A`
-- Warning: `#E8B45B`
-- Critical: `#EF6B73`
+- Panel: `#202223`
+- Sidebar: `#191B1C`
+- Well: `#121414`, ruled with `#272A2A`
+- Raised (selection, hover): `#2E3132`
+- Control outline: `#4A4F4E`
+- Primary text: `#ECEEEC`
+- Secondary text: `#AEB3B1`
+- Muted: `#8F9593`
+- Accent: `#5FD4C4`, the blue-green of a fluorescent display tube. Only for the leading trace and "Live".
+- Warning: `#E5B454`
+- Critical: `#F0727A`
 
 Never use color alone to communicate status.
 
 ## Typography
-- Clean system sans-serif for UI.
-- Tabular numerals for metrics.
-- Monospaced text for PID and technical identifiers where appropriate.
-- Strong hierarchy: page title, metric value, label, supporting detail.
-- Avoid tiny labels; target a 40-inch 1080p TV viewing distance.
+- B612 for everything. It was made for cockpit displays, stays legible at a distance, and its digits share one width.
+- One weight. Size and color carry the hierarchy.
+- Sizes: 30 figures, 24 title, 21 rates, 17 headings, 14.5 body, 13 small. Nothing smaller.
 
 ## Window
 - Normal native window with title bar and standard behavior.
@@ -49,7 +45,7 @@ Never use color alone to communicate status.
 
 ## Navigation
 Persistent left sidebar:
-- SysPulse mark/name.
+- SysPulse name.
 - Overview
 - CPU
 - Memory
@@ -57,6 +53,7 @@ Persistent left sidebar:
 - Storage
 - Network
 - Settings at bottom.
+- The current CPU, memory, process and storage figures beside their pages.
 
 Main area:
 - Page title and concise description.
@@ -65,21 +62,17 @@ Main area:
 - No horizontal scrolling at 1920×1080.
 
 ## Overview hierarchy
-1. Header: Overview, subtitle, live/paused indicator, last update.
-2. Four metric cards: CPU, memory, storage, network.
-3. Prominent CPU history chart.
-4. Memory history/breakdown.
-5. Top processes table.
-6. System information: hostname, kernel, uptime.
-
-Metric cards show label, large current value, supporting context and sparkline only when real history exists.
+1. Header: page name, then hostname, OS, uptime and kernel. Live, paused or stalled on the right.
+2. The recorder: CPU (tallest, in the accent), memory and network on one clock.
+3. Storage, as a bar in the same columns. It has no clock because it barely moves.
+4. Busiest processes beside what memory is used for.
 
 ## Detail pages
 - CPU: overall/per-core utilization and history.
 - Memory: used/available/total visualization and swap.
 - Processes: search, sortable columns PID/process/CPU/memory/state; no kill button.
 - Storage: filesystem rows with usage bars and values.
-- Network: interface selector and separately labeled RX/TX rates.
+- Network: interface selector, received above the line and sent below it on one scale, each labeled.
 - Settings: refresh interval and About/version.
 
 ## Interaction
