@@ -70,8 +70,9 @@ priv fn run_window(mut s: State, requests: std.sync.Channel<()>, results: std.sy
             handle(mut s, move msg, requests, results, mut cmds)
         })
         if r.open_count() > 0 { opened = true }
-        // A window that never opened won't by trying again: the display or the GPU driver is missing.
-        if !more || !opened && r.open_error_count() > 0 { return opened }
+        // A window closed at once is gone before it can be counted, so only an error means it never opened.
+        let failed = !opened && r.open_error_count() > 0
+        if !more || failed { return !failed }
     }
 }
 
