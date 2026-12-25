@@ -252,6 +252,12 @@ test "alerts are listed, and only sent when wanted" {
     assert quiet.watch.active() == 0
 }
 
+test "limit buttons stay inside the range" {
+    assert steps(97, (50, 100)) == (92, 100)
+    assert steps(52, (50, 100)) == (50, 57)
+    assert steps(5, (5, 50)) == (5, 10)
+}
+
 test "remembered choices come back" {
     let s = State.new(host())
     update(mut s, .Interval { seconds: 5 })

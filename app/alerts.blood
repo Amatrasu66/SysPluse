@@ -19,6 +19,12 @@ priv fn step(mut v: ui.View<Msg>, key: str, sign: str, live: bool, move msg: Msg
     v.button_box(key, sign, .Fixed(36.0), .Fixed(36.0), st, move msg)
 }
 
+/// The limits one press below and above. A limit typed into the settings file needn't be a multiple of 5.
+pub fn steps(limit: u64, bounds: (u64, u64)) -> (u64, u64) {
+    let (low, high) = bounds
+    (std.num.max(limit - 5, low), std.num.min(limit + 5, high))
+}
+
 priv fn rule_row(mut v: ui.View<Msg>, k: syspulse.core.AlertKind, r: syspulse.core.AlertRule, look: Look) {
     let (name, when) = rule_label(k)
     let (low, high) = k.bounds()
@@ -28,8 +34,7 @@ priv fn rule_row(mut v: ui.View<Msg>, k: syspulse.core.AlertKind, r: syspulse.co
             v.text_box("when", when, .Fill, .Hug, look.small)
         }
         v.row("limit", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
-            let down = if r.limit > low { r.limit - 5 } else { low }
-            let up = if r.limit < high { r.limit + 5 } else { high }
+            let (down, up) = steps(r.limit, k.bounds())
             step(mut v, "less", "−", r.limit > low, .SetRule { kind: k, rule: syspulse.core.AlertRule { limit: down, on: r.on } })
             let value = if k == .Temperature { "${r.limit} °C" } else { "${r.limit}%" }
             let st = v.style(ui.Style { font: ui.Font.aligned(BODY_PT, FACE, .Center), color: .Some(if r.on { text() } else { secondary() }) })
