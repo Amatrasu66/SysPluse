@@ -2,33 +2,34 @@
 
 A native Linux system monitor written in [Blood](https://github.com/anomalyco/blood).
 
-![The SysPulse overview: CPU, memory and network traces on one strip with a shared clock, a storage bar, the busiest processes and a memory breakdown](docs/screenshots/overview.png)
+![The SysPulse overview: a sentence saying what is slowing the computer down, the programs using the most, and a heat map with one band for each logical CPU](docs/screenshots/overview.png)
 
-SysPulse records CPU, memory and network on one strip with one clock, so you can see what happened together. It opens a real window on Wayland or X11, draws it on the GPU, and reads `/proc`, `/sys` and `statvfs` itself. It has no browser engine, runs no helper programs and never goes online.
+SysPulse shows what is slowing your computer down. It says so in a sentence, lists the programs using the most, and draws each logical CPU as a band that heats up as it works. It opens a real window on Wayland or X11, draws it on the GPU, and reads `/proc`, `/sys` and `statvfs` itself. It has no browser engine, runs no helper programs and never goes online.
 
 It is free and open source under the [MIT License](LICENSE).
 
-> **Status:** 0.3.0, early. Built and run on Ubuntu 24.04 in a cloud VM with a software GPU driver. **Not yet tested on Arch, Niri or real graphics hardware.** That VM has no temperature sensors, battery or graphics card, so those pages were tested with simulated files; [docs/testing.md](docs/testing.md) has the checklist for that.
+> **Status:** 0.4.0, early. Built and run on Ubuntu 24.04 in a cloud VM with a software GPU driver. **Not yet tested on Arch, Niri or real graphics hardware.** That VM has no temperature sensors, battery or graphics card, so those pages were tested with simulated files; [docs/testing.md](docs/testing.md) has the checklist for that.
 
 ## What it does
 
-- **Overview:** CPU, memory and network traces on a shared clock, storage, the busiest processes and what memory is used for
-- **CPU:** the full trace with its peak, every logical CPU, average clock and load average
-- **Memory:** the full trace, a breakdown with swap, and how the figure is counted
+- **Overview:** what is slowing the computer down, the programs using the most with a way to end them, and a heat map of every logical CPU over memory and network on one clock
+- **CPU:** total use with its peak, the past of every logical CPU, average clock and load average
+- **Memory:** a breakdown with swap, use over time, the programs holding the most, and how the figure is counted
 - **GPU:** how busy the graphics card is, its clock and memory, and which programs use it
 - **Processes:** search by name, PID or user (Ctrl+F) and sort by any column, including download and upload. Choose one to end it or force it to stop; SysPulse asks first.
 - **Storage:** every mounted disk filesystem with its use, device and type, plus read and write speed for each disk
 - **Network:** received data above the line and sent data below it, on one scale, for the interface you choose, and the programs moving the most
 - **Sensors:** temperatures, fans, and the battery with its charge, power, time left and wear
 - **Alerts:** a desktop notification when CPU, memory, a filesystem, a temperature or the battery passes the limit you set, and a list of what went off
-- **Settings:** read the system every 1, 2 or 5 seconds. Your choices are kept for next time.
+- **Settings:** a dark or light theme, and reading the system every 1, 2 or 5 seconds. Your choices are kept for next time.
 
-Point at any strip to read the exact values at that moment, on every trace at once. The sidebar keeps the main figures in view on every page.
+Point at any graph to read the exact values at that moment, on everything that shares its clock. The sidebar keeps the main figures in view on every page.
 
-When something can't be read, the page says so instead of showing zero. The header says whether the figures are live, paused or no longer updating. The pen at the end of each trace lifts while you are paused.
+When something can't be read, the page says so instead of showing zero. The header says whether the figures are live, paused or no longer updating.
 
 | | |
 |---|---|
+| ![Overview in the light theme](docs/screenshots/overview-light.png) | ![Reading out a moment by pointing at the heat map](docs/screenshots/pointer.png) |
 | ![CPU page](docs/screenshots/cpu.png) | ![Memory page](docs/screenshots/memory.png) |
 | ![Processes page](docs/screenshots/processes.png) | ![Storage page](docs/screenshots/storage.png) |
 | ![Network page](docs/screenshots/network.png) | ![Alerts page](docs/screenshots/alerts.png) |
@@ -63,7 +64,7 @@ export PATH="$HOME/.blood/bin:$PATH"
 
 git clone https://github.com/Amatrasu66/SysPluse.git
 cd SysPluse
-git switch claude/syspulse-native-mvp   # only until 0.3.0 is merged into main
+git switch version/0.4.0   # only until 0.4.0 is merged into main
 ./tools/build.sh
 ./syspulse
 ```

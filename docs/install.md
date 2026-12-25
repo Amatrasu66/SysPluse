@@ -38,7 +38,7 @@ To keep `blood` available in new terminals, add the last line to your `~/.zshrc`
 ```sh
 git clone https://github.com/Amatrasu66/SysPluse.git
 cd SysPluse
-git switch claude/syspulse-native-mvp   # only until 0.3.0 is merged into main
+git switch version/0.4.0   # only until 0.4.0 is merged into main
 ./tools/build.sh
 ```
 
