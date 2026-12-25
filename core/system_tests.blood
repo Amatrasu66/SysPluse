@@ -32,7 +32,6 @@ test "history is bounded, ordered and keeps gaps" {
     assert h.at(HISTORY_CAP - 1) == .Some(124.0)
     h.push(.None)
     assert h.at(HISTORY_CAP - 1).is_none()
-    assert h.known() == HISTORY_CAP - 1
     assert h.peak() == 124.0
 }
 

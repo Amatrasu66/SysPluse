@@ -31,10 +31,3 @@ pub fn History.peak(h: History) -> f64 {
     for v in h.slots { if v is .Some(x) && x > top { top = x } }
     top
 }
-
-/// How many real samples there are, not counting gaps.
-pub fn History.known(h: History) -> u64 {
-    let n: u64 = 0
-    for v in h.slots { if v.is_some() { n += 1 } }
-    n
-}

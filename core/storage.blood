@@ -107,31 +107,3 @@ pub fn disk_mounts(move mounts: Vec<Mount>) -> Vec<FilesystemInfo> {
     }
     out
 }
-
-/// glibc's 64-bit `struct statvfs`.
-@repr(C)
-pub struct StatvfsRaw {
-    pub bsize: u64 = 0
-    pub frsize: u64 = 0
-    pub blocks: u64 = 0
-    pub bfree: u64 = 0
-    pub bavail: u64 = 0
-    pub files: u64 = 0
-    pub ffree: u64 = 0
-    pub favail: u64 = 0
-    pub fsid: u64 = 0
-    pub flag: u64 = 0
-    pub namemax: u64 = 0
-    pub spare: [u32; 6] = [0; 6]
-}
-
-/// `.None` when the filesystem reports no size or an impossible one.
-pub fn StatvfsRaw.capacity(s: StatvfsRaw) -> Option<Capacity> {
-    let unit = if s.frsize > 0 { s.frsize } else { s.bsize }
-    if unit == 0 || s.blocks == 0 || s.bfree > s.blocks || s.blocks > std.u64.MAX / unit { return .None }
-    .Some(Capacity {
-        total: s.blocks * unit
-        used: (s.blocks - s.bfree) * unit
-        available: std.num.min(s.bavail, s.bfree) * unit
-    })
-}
