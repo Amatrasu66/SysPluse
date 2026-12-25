@@ -30,6 +30,10 @@ blood build --release syspulse.probe.main -o syspulse-probe && ./syspulse-probe
 - Canvases ignore a background style. Put it on the box around them, as `strip_well` does.
 - The layout linter doesn't notice a row wider than its table. `columns_for` has its own test.
 
+## Versions
+
+The owner asked for a separate branch for every version with major changes. The next one is `version/0.4.0`. The rules are in [docs/development.md](docs/development.md#versions-and-branches).
+
 ## Needs the owner's decision
 
-- Merging the pull request
+- Merging the pull request. Then remove the `git switch claude/syspulse-native-mvp` line from `README.md` and `docs/install.md`.

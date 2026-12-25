@@ -8,10 +8,10 @@ blood test app core
 blood lint app core probe
 ```
 
-Last result, in the cloud VM: 77 passed, 0 failed, 0 lint findings.
+Last result, in the cloud VM: 78 passed, 0 failed, 0 lint findings.
 
 - **`core/`, 56 tests:** every parser with normal, odd and broken input; CPU, process and network deltas including counter resets and reused PIDs; sorting and search; whole refreshes against an in-memory `/proc`, including permission errors and vanished files; disk, sensor, battery, GPU and connection figures from sample data; signals; alert rules; the notification message; and the settings file, damaged or not.
-- **`app/`, 21 tests:** every page drawn without a window at three sizes, before the first reading, with data and with every source failing; clicks and typing through the real event path; live, paused and stalled states; bounded histories; warning thresholds; peaks; the process table fitting every width; the pointer readout; choosing, confirming and cancelling before a process is ended; alerts; restored settings; and the `ui` package's own layout linter on every page.
+- **`app/`, 22 tests:** every page drawn without a window at three sizes, before the first reading, with data and with every source failing; clicks and typing through the real event path; live, paused and stalled states; bounded histories; warning thresholds; peaks; the process table fitting every width; the pointer readout; choosing, confirming and cancelling before a process is ended; alerts; restored settings; and the `ui` package's own layout linter on every page.
 
 ## By hand in the cloud VM
 
@@ -21,6 +21,8 @@ These are for 0.3.0 unless a row says otherwise.
 |---|---|
 | Real window on X11 (Xvfb), all ten pages by mouse | Works |
 | Real window on Wayland (headless Sway), Ctrl+F and typing (keyboard in 0.2.0 or earlier) | Works. Sway sees app ID `syspulse`. |
+| Tab, Enter, Ctrl+F and Esc on X11 | Work |
+| A settings file edited by hand | Its values were used, and an unknown line ignored |
 | Mouse on Wayland | **Not tested**: the headless session has no pointer |
 | Sizes 760×480, 1180×760, 1920×1080, and 2× scale | Works |
 | Pointing at the strips on Overview, GPU, Network and Storage | Works |

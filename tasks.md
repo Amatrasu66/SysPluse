@@ -13,6 +13,7 @@
 - [x] Redesign around one recorder strip, one file per page, bundled B612
 - [x] MIT License and contributing guide
 - [x] GPU, sensors, battery, disk activity and network use per program
+- [x] User, install, troubleshooting and development guides, and a changelog
 - [x] Ending processes, alerts with notifications, pointer readouts, saved settings
 
 ## Next

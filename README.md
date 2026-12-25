@@ -63,33 +63,26 @@ export PATH="$HOME/.blood/bin:$PATH"
 
 git clone https://github.com/Amatrasu66/SysPluse.git
 cd SysPluse
+git switch claude/syspulse-native-mvp   # only until 0.3.0 is merged into main
 ./tools/build.sh
 ./syspulse
 ```
 
-`tools/build.sh` fetches two pinned dependencies into the project folder the first time (Blood's own `ui` sources and the official `wgpu-native` release, checked by commit and SHA-256), then builds `./syspulse`. It installs nothing system-wide. If your default `clang` is older than 19, set `SYSPULSE_CLANG=clang-19`.
+Nothing is installed system-wide. [docs/install.md](docs/install.md) has every step, an application menu entry, updating and removing.
 
-If a build fails, for example because a header is missing, the next one can stop with "Resource temporarily unavailable" even after you fix the cause. Blood 0.0.23 kept a bad cache. Build with a new one: `./tools/build.sh --db .deps/cache`.
+## Documentation
 
-The binary finds `wgpu-native` inside the project folder, and its font in `assets/`, so keep that folder where you built it. You can start `syspulse` from anywhere, including through a link.
-
-## How the figures are calculated
-
-| Figure | Source | Method |
-|---|---|---|
-| CPU % | `/proc/stat` | Busy ticks ÷ all ticks between two readings. Waiting for I/O counts as idle. |
-| Process CPU % | `/proc/<pid>/stat` | CPU time used ÷ time passed. 100% is one logical CPU fully busy, so a threaded process can go higher. |
-| Memory used | `/proc/meminfo` | Total − `MemAvailable`, so cache the kernel can take back isn't counted |
-| Process memory | `/proc/<pid>/stat` | Resident pages. Shared pages count in every process that uses them. |
-| Storage % | `/proc/self/mounts`, `statvfs` | Used ÷ (used + available to you), as `df` does it |
-| Network rate | `/proc/net/dev` | Bytes ÷ time between two readings |
-| Program download, upload | The kernel's TCP connection list, `/proc/<pid>/fd` | Bytes acknowledged and received on the program's connections. TCP only, not counting this computer talking to itself. |
-| Disk activity | `/proc/diskstats` | Bytes ÷ time. "Busy" is the share of time the disk had work. |
-| GPU % | `gpu_busy_percent`, or `/proc/<pid>/fdinfo` | The driver's own figure on AMD. Elsewhere, the time your programs kept the busiest engine going. |
-| Temperatures, fans | `/sys/class/hwmon` | As the sensor reports them |
-| Battery | `/sys/class/power_supply` | Charge ÷ full charge. Time left is charge ÷ present power. |
-
-The first reading has nothing to compare with, so rates show "—" for well under a second. Strips keep the last 120 readings and leave a gap where there was no data.
+| Guide | For |
+|---|---|
+| [Install](docs/install.md) | Building, starting, updating and removing SysPulse |
+| [User guide](docs/user-guide.md) | Every page, keyboard use, ending processes, alerts and the settings file |
+| [How figures are calculated](docs/metrics.md) | What each number means and where it comes from |
+| [Troubleshooting](docs/troubleshooting.md) | What a message means and what to do |
+| [Known limitations](docs/known-limitations.md) | What SysPulse can't do, or hasn't been tested on |
+| [Architecture](docs/architecture.md) | How the program is put together |
+| [Development](docs/development.md) | Commands, version branches, and adding a figure, page or setting |
+| [Testing](docs/testing.md) | What was tested and how, and the checklist for real hardware |
+| [Changelog](CHANGELOG.md) | What changed in each version |
 
 ## Architecture
 
@@ -112,7 +105,7 @@ blood test app core
 blood lint app core probe
 ```
 
-Last run in the cloud VM: 77 tests passed (56 data engine, 21 window), with no lint findings. The figures were also compared with `free`, `df`, `ps` and sysfs under load. See [docs/testing.md](docs/testing.md).
+Last run in the cloud VM: 78 tests passed (56 data engine, 22 window), with no lint findings. The figures were also compared with `free`, `df`, `ps` and sysfs under load. See [docs/testing.md](docs/testing.md).
 
 ## Performance
 

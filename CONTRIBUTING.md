@@ -4,11 +4,11 @@ SysPulse is free to use, change and share under the [MIT License](LICENSE). Chan
 
 ## Set up
 
-Follow [Build and run](README.md#build-and-run). `./tools/build.sh` fetches everything the project needs into its own folder.
+Follow [Install](docs/install.md). [Development](docs/development.md) has the commands and steps for common changes.
 
 ## Make a change
 
-1. Create a branch.
+1. Create a branch. A version with major changes gets its own, named `version/<number>`; see [Versions and branches](docs/development.md#versions-and-branches).
 2. Put parsing and calculations in `core/`, and anything on screen in `app/`. [docs/architecture.md](docs/architecture.md) lists what each file holds.
 3. Add a test for the behavior you change. `core/` tests use sample `/proc` text, and `app/` tests draw pages without a window.
 4. Run all three checks. Each must finish without a finding.
@@ -20,7 +20,8 @@ Follow [Build and run](README.md#build-and-run). `./tools/build.sh` fetches ever
    ```
 
 5. If you change a page, run `./syspulse` and look at it at 760×480 and at full size. The [design spec](docs/spec/DESIGN_SPEC.md) says what it should look like.
-6. Open a pull request that says what changes for the person using SysPulse.
+6. Update the documentation the change touches, and `CHANGELOG.md`.
+7. Open a pull request that says what changes for the person using SysPulse.
 
 ## Rules that don't bend
 

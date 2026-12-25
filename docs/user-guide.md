@@ -1,0 +1,167 @@
+# User guide
+
+This guide describes SysPulse 0.3.0. To build and start it, see [Install](install.md).
+
+- [The window](#the-window)
+- [Pages](#pages)
+- [Ending a process](#ending-a-process)
+- [Alerts](#alerts)
+- [Settings](#settings)
+- [Keyboard](#keyboard)
+- [Privacy](#privacy)
+
+## The window
+
+![The Overview page with the pointer on the strip, showing the values 17 seconds ago](screenshots/overview.png)
+
+**Sidebar.** Choose a page on the left. Most pages show their main figure beside their name, so you can keep an eye on everything from any page. The number beside Alerts is how many are active.
+
+**Status.** The top right corner says whether the figures are current:
+
+| It says | Meaning |
+|---|---|
+| Starting | The first reading is on its way |
+| Live, every 2 s | Figures are up to date |
+| Paused | You pressed Pause. Alerts wait too. |
+| Not updating | No reading has arrived for more than three intervals |
+
+**Strips.** Each graph is a strip with the newest reading on the right. It holds the last 120 readings, which is 4 minutes at the usual 2-second rate. A gap means nothing was recorded, for example while you were paused.
+
+**Exact values.** Point at a strip. A line marks the nearest reading, with its value beside it and its age underneath. On Overview the line crosses CPU, memory and network together, so you can see what happened at the same moment.
+
+**Missing figures.** "—" means there is no figure, not zero. If a source can't be read, the page says why.
+
+## Pages
+
+### Overview
+CPU, memory and network on one clock, how full your main filesystem is, the busiest processes, and what memory is used for.
+
+### CPU
+![The CPU page](screenshots/cpu.png)
+
+Total use with its peak, each logical CPU, the average clock, and the load average over 1, 5 and 15 minutes.
+
+### Memory
+![The Memory page](screenshots/memory.png)
+
+Total use with its peak, then how memory divides into used, reclaimable cache and free, and swap.
+
+### GPU
+How busy the graphics card is, its clock, its memory if the driver reports it, and the programs using it. With more than one card, choose between them at the top. The note at the bottom says how the figure was obtained. NVIDIA's own driver and Intel's `xe` driver aren't supported.
+
+### Processes
+![The Processes page asking whether to end a process](screenshots/processes.png)
+
+- **Search** by name, PID or user. Capital letters don't matter.
+- **Sort** by clicking a column heading. Click it again to reverse the order.
+- **CPU** can pass 100%, because 100% is one logical CPU fully busy.
+- **Download and Upload** count TCP connections of your own programs.
+
+A narrow window leaves out State first, then User, then Download and Upload.
+
+### Storage
+![The Storage page](screenshots/storage.png)
+
+Each mounted disk filesystem with its use, device and type. Network mounts are listed without a size. Below them, disk activity shows reads above the line and writes below it, then the speed of each disk and how much of the time it was busy.
+
+### Network
+![The Network page](screenshots/network.png)
+
+Received data runs above the line and sent data below it, on one scale. The page starts with the interface your internet traffic uses; choose another at the top. "By program" lists up to six programs moving the most TCP data.
+
+### Sensors
+The hottest sensor over time, then every temperature, fan speeds and the battery. "66 °C of 100" means the sensor's own critical limit is 100 °C. The battery shows its charge, the power going in or out, the time left, and how much of its original charge it still holds.
+
+### Alerts
+See [Alerts](#alerts) below.
+
+### Settings
+How often to read the system, where your settings are kept, and the version.
+
+## Ending a process
+
+1. On **Processes**, find the process and click its row.
+2. Press **End** or **Force stop** below the table.
+3. Read the question and press the button again, or **Cancel**.
+
+| Button | What happens |
+|---|---|
+| End | Asks the program to close (SIGTERM). It can save its work first, or ignore the request. |
+| Force stop | Stops it at once (SIGKILL). Anything unsaved is lost. |
+
+Try End first. If SysPulse says the program "was asked to close and is still running", wait a few seconds before using Force stop.
+
+You can end your own processes. For others, SysPulse says "You don't have permission to end it". It never asks for administrator rights, and it always refuses PID 1, which runs the whole system.
+
+Press Esc or **Close** to put the choice away.
+
+## Alerts
+
+![The Alerts page](screenshots/alerts.png)
+
+| Alert | Goes off when | At first | You can choose |
+|---|---|---|---|
+| CPU use | At or above the limit for 30 seconds | 95% | 50 to 100% |
+| Memory use | At or above the limit | 90% | 50 to 100% |
+| Any filesystem | At or above the limit | 90% | 50 to 100% |
+| Hottest sensor | At or above the limit for 10 seconds | 90 °C | 50 to 110 °C |
+| Battery | At or below the limit, on battery power | 15% | 5 to 50% |
+
+Change a limit with − and +, and switch an alert with On and Off.
+
+An alert goes off once. It can go off again only after the figure moves more than 3 points back past the limit, so a figure hovering at the limit doesn't nag you.
+
+**Desktop notifications** can be switched off; alerts are then only listed on this page. **Send a test** shows whether notifications work. The line below it says whether the last one was delivered.
+
+The list at the bottom keeps the last 20 alerts until you close the window. Alerts work only while SysPulse is open and not paused.
+
+## Settings
+
+SysPulse saves these as you change them:
+
+- the refresh rate: every 1, 2 or 5 seconds
+- how processes are sorted
+- the network interface you chose
+- alert limits and switches
+
+It doesn't remember the page you were on, the search text, the chosen graphics card or the window size.
+
+### The settings file
+
+The file is `~/.config/syspulse/settings`, or `$XDG_CONFIG_HOME/syspulse/settings` if you set that variable. You can edit it while SysPulse is closed:
+
+```ini
+# SysPulse settings. Changes made here are read the next time it starts.
+interval = 2
+sort = cpu down
+interface = wlan0
+notifications = on
+alert.cpu = on 95
+alert.memory = on 90
+alert.storage = on 90
+alert.temperature = on 90
+alert.battery = on 15
+```
+
+| Name | Values |
+|---|---|
+| `interval` | `1`, `2` or `5` |
+| `sort` | `pid`, `name`, `user`, `state`, `cpu`, `memory`, `download` or `upload`, then `up` or `down` |
+| `interface` | An interface name. Remove the line to follow your internet connection. |
+| `notifications` | `on` or `off` |
+| `alert.…` | `on` or `off`, then the limit |
+
+A line SysPulse doesn't understand is ignored, and its setting starts at the usual value. To start over, delete the file.
+
+## Keyboard
+
+| Key | Does |
+|---|---|
+| Ctrl+F | Opens Processes and puts the cursor in the search box |
+| Tab | Moves to the next button |
+| Enter | Presses the chosen button |
+| Esc | Puts away the chosen process |
+
+## Privacy
+
+SysPulse never goes online and has no telemetry. It reads process names but never their command lines, which can hold passwords. The settings file is the only file it writes.
