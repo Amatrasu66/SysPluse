@@ -2,7 +2,7 @@
 
 There are no ready-made packages yet. You build SysPulse from source, which takes a minute or two.
 
-> These steps were run on Ubuntu 24.04 in a cloud VM. The Arch package list comes from Blood's documentation and hasn't been tried yet.
+> These steps were run on Ubuntu 24.04 in a cloud VM and on Arch Linux with Niri. This page is for Linux. The Windows port is on the `windows` branch, with its own install steps.
 
 ## 1. Check what you need
 
@@ -31,14 +31,13 @@ sh install.sh --version 0.0.23
 export PATH="$HOME/.blood/bin:$PATH"
 ```
 
-To keep `blood` available in new terminals, add the last line to your `~/.zshrc` or `~/.bashrc`.
+To keep `blood` available in new terminals, add the last line to your `~/.zshrc` or `~/.bashrc`. Scripts run with `bash` or `sh` don't read `~/.zshrc`, so give them the same line if they need `blood`.
 
 ## 3. Build
 
 ```sh
 git clone https://github.com/Amatrasu66/SysPluse.git
 cd SysPluse
-git switch version/0.4.0   # only until 0.4.0 is merged into main
 ./tools/build.sh
 ```
 
@@ -56,24 +55,41 @@ SYSPULSE_CLANG=clang-19 ./tools/build.sh
 ./syspulse
 ```
 
-You can start it from any folder, or through a symbolic link such as `~/.local/bin/syspulse`. Keep the project folder where you built it, because the program uses the graphics library in `.deps/` and the font in `assets/`. If you move the folder, build again.
+Keep the project folder where you built it, because the program uses the graphics library in `.deps/` and the font in `assets/`. If you move the folder, build again.
 
-### Add it to your application menu
+### Start it by name
 
-Run this inside the project folder. It creates one file in your home folder. This step hasn't been tested on a desktop yet.
+Link it into `~/.local/bin`, which most distributions put on your PATH:
+
+```sh
+mkdir -p ~/.local/bin
+ln -sf "$PWD/syspulse" ~/.local/bin/syspulse
+```
+
+Then `syspulse` starts it from any terminal.
+
+### Add it to your application launcher
+
+Run this inside the project folder. It creates one file in your home folder. Launchers that read `.desktop` files, such as Fuzzel, the GNOME and KDE menus, Rofi and Wofi, then list SysPulse.
 
 ```sh
 mkdir -p ~/.local/share/applications
-cat > ~/.local/share/applications/syspulse.desktop <<EOF
+cat > ~/.local/share/applications/syspulse.desktop <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=SysPulse
-Comment=System monitor
+GenericName=System Monitor
+Comment=See what is slowing your computer down
 Exec="$PWD/syspulse"
 Icon=utilities-system-monitor
+Terminal=false
 Categories=System;Monitor;
-EOF
+Keywords=cpu;memory;process;task manager;monitor;
+StartupWMClass=syspulse
+DESKTOP
 ```
+
+Fuzzel reads the folder each time it opens, so SysPulse shows up the next time you open it. If your icon theme has no `utilities-system-monitor` icon, Fuzzel shows the name without an icon.
 
 ### Notifications
 
@@ -87,6 +103,8 @@ git pull
 ./tools/build.sh
 ```
 
+The launcher entry and the link point at the project folder, so they keep working after an update.
+
 Read the [changelog](../CHANGELOG.md) first. If a version needs a different Blood release, it says so there.
 
 ## Remove
@@ -95,4 +113,5 @@ Delete the project folder. These are the only other files:
 
 - `~/.config/syspulse/`, your settings
 - `~/.local/share/applications/syspulse.desktop`, if you added it
+- `~/.local/bin/syspulse`, if you linked it
 - `~/.blood/`, if you use Blood for nothing else

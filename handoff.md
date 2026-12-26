@@ -1,8 +1,8 @@
 # Handoff
 
-**State:** version 0.4.0 works from end to end in a cloud VM. It has not been run on the target laptop. The work is on `version/0.4.0`, which starts from `claude/syspulse-native-mvp` (0.1.0 to 0.3.0, open as a draft pull request).
+**State:** `main` holds versions 0.1.0 to 0.4.0, the Linux program. Both merges were tested on the owner's Arch laptop before they were pushed: the build, `check`, 85 tests, `lint`, the terminal probe and an 8-second window test on Niri all passed. The Windows port, 0.5.0, is kept on the `windows` branch and isn't in `main`.
 
-**Do next:** build it on the Arch machine and go through the checklist in [docs/testing.md](docs/testing.md).
+**Do next:** go through the hands-on checklist in [docs/testing.md](docs/testing.md) on the Arch laptop.
 
 ## Commands
 
@@ -35,8 +35,14 @@ blood build --release syspulse.probe.main -o syspulse-probe && ./syspulse-probe
 
 ## Versions
 
-The owner asked for a separate branch for every version with major changes. This one is `version/0.4.0`. The rules are in [docs/development.md](docs/development.md#versions-and-branches).
+The owner asked for a separate branch for every version with major changes. The rules are in [docs/development.md](docs/development.md#versions-and-branches).
+
+| Branch | Holds | In `main` |
+|---|---|---|
+| `claude/syspulse-native-mvp` | 0.1.0 to 0.3.0 | Yes |
+| `version/0.4.0` | 0.4.0 | Yes |
+| `windows` (same commits as `version/0.5.0`) | 0.5.0, the Windows port | No, by the owner's decision |
 
 ## Needs the owner's decision
 
-- Merging the pull request. First 0.3.0, then 0.4.0. Then remove the `git switch version/0.4.0` line from `README.md` and `docs/install.md`.
+- Whether and when to merge the Windows port from `windows` into `main`.

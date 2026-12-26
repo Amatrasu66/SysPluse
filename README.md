@@ -8,7 +8,7 @@ SysPulse shows what is slowing your computer down. It says so in a sentence, lis
 
 It is free and open source under the [MIT License](LICENSE).
 
-> **Status:** 0.4.0, early. Built and run on Ubuntu 24.04 in a cloud VM with a software GPU driver. **Not yet tested on Arch, Niri or real graphics hardware.** That VM has no temperature sensors, battery or graphics card, so those pages were tested with simulated files; [docs/testing.md](docs/testing.md) has the checklist for that.
+> **Status:** 0.4.0, early. Built and tested on Ubuntu 24.04 in a cloud VM with a software GPU driver, and on Arch Linux with Niri and Intel HD 520 graphics, where the build, the tests and an 8-second window test passed. The cloud VM has no temperature sensors, battery or graphics card, so those pages were tested there with simulated files. The hands-on checklist for real hardware in [docs/testing.md](docs/testing.md) is still to do.
 
 ## What it does
 
@@ -48,7 +48,7 @@ SysPulse is a small, readable system monitor that explains its own numbers, and 
 - Development headers for Wayland, xkbcommon, XCB, FreeType, HarfBuzz and Fontconfig
 - `git`, `curl` and `unzip` or `bsdtar`
 
-On Arch Linux with Intel graphics these packages should cover it. The list comes from Blood's documentation and hasn't been tried on Arch yet:
+On Arch Linux with Intel graphics:
 
 ```sh
 sudo pacman -S --needed clang lld wayland libxkbcommon libxcb freetype2 harfbuzz fontconfig vulkan-intel git curl unzip
@@ -64,12 +64,15 @@ export PATH="$HOME/.blood/bin:$PATH"
 
 git clone https://github.com/Amatrasu66/SysPluse.git
 cd SysPluse
-git switch version/0.4.0   # only until 0.4.0 is merged into main
 ./tools/build.sh
 ./syspulse
 ```
 
-Nothing is installed system-wide. [docs/install.md](docs/install.md) has every step, an application menu entry, updating and removing.
+Nothing is installed system-wide. [docs/install.md](docs/install.md) has every step, starting it by name, adding it to an application launcher such as Fuzzel, updating and removing.
+
+## Windows
+
+A Windows port, 0.5.0, is kept on the [`windows`](https://github.com/Amatrasu66/SysPluse/tree/windows) branch and isn't part of `main`. It has been tested only in GitHub's Windows Server VM, not on a Windows PC. That branch's README and `docs/install.md` explain how to build it.
 
 ## Documentation
 
@@ -106,7 +109,7 @@ blood test app core
 blood lint app core probe
 ```
 
-Last run in the cloud VM: 78 tests passed (56 data engine, 22 window), with no lint findings. The figures were also compared with `free`, `df`, `ps` and sysfs under load. See [docs/testing.md](docs/testing.md).
+Last run: 85 tests passed (56 data engine, 29 window), with no lint findings, in the cloud VM and on Arch Linux. The figures were also compared with `free`, `df`, `ps` and sysfs under load. See [docs/testing.md](docs/testing.md).
 
 ## Performance
 
@@ -125,7 +128,7 @@ The full list is in [docs/known-limitations.md](docs/known-limitations.md).
 
 ## Roadmap
 
-1. Verify on Arch Linux with Niri and Intel graphics
+1. Go through the hands-on checklist on Arch Linux with Niri and Intel graphics
 2. Draw less often to lower idle use
 3. GPU use on `xe`
 

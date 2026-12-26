@@ -11,6 +11,7 @@ These rules are for any AI coding agent working on SysPulse: Claude Code, Codex,
 ## Branches
 
 - Every version with major changes gets its own branch, `version/<number>`, starting from the newest version branch that isn't merged yet. Rules: [docs/development.md](docs/development.md#versions-and-branches).
+- `windows` holds the Windows port, 0.5.0, and has the same commits as `version/0.5.0`. The owner keeps it off `main` for now: don't merge it unless the owner asks.
 - Don't push to `main` or merge a pull request. The one exception is the merge task in [docs/merging.md](docs/merging.md), and only when the owner starts it in that session.
 - Never force-push, rewrite pushed history or delete a branch.
 

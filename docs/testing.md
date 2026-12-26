@@ -13,6 +13,21 @@ Last result, in the cloud VM: 85 passed, 0 failed, 0 lint findings.
 - **`core/`, 56 tests:** every parser with normal, odd and broken input; CPU, process and network deltas including counter resets and reused PIDs; sorting and search; whole refreshes against an in-memory `/proc`, including permission errors and vanished files; disk, sensor, battery, GPU and connection figures from sample data; signals; alert rules; the notification message; and the settings file, damaged or not.
 - **`app/`, 29 tests:** every page drawn without a window at three sizes and in both themes, before the first reading, with data and with every source failing; clicks and typing through the real event path; live, paused and stalled states; bounded histories; warning thresholds; peaks; the process table fitting every width; the pointer readout; what Overview says is slowing the computer down; the heat map with two and 128 logical CPUs;  choosing, confirming and cancelling before a process is ended; alerts; restored settings; and the `ui` package's own layout linter on every page.
 
+## On the owner's laptop
+
+Arch Linux with the Niri Wayland compositor, ThinkPad E560 with Intel HD 520 graphics, Blood 0.0.23 and Clang 23.1.7. `tools/check-version.sh` was run on each merge into `main` before it was pushed, on 27 December 2026.
+
+| Check | 0.3.0 merged | 0.4.0 merged |
+|---|---|---|
+| `./tools/build.sh` | Passed | Passed |
+| `blood check app core probe` | Passed | Passed |
+| `blood test app core` | 78 passed | 85 passed |
+| `blood lint app core probe` | 0 findings | 0 findings |
+| Terminal probe shows CPU and memory | Passed | Passed |
+| Window opens on Wayland and stays open 8 seconds | Passed | Passed |
+
+The window was opened but not looked at or used in this test. The checklist under [Still to do on the target machine](#still-to-do-on-the-target-machine) covers that.
+
 ## By hand in the cloud VM
 
 These are for 0.4.0 unless a row says otherwise. The redesign left `core/` alone except for the theme setting, so checks of the readings themselves are from 0.3.0.
@@ -62,7 +77,7 @@ Figures compared under a deliberate load, with 0.1.0:
 
 ## Still to do on the target machine
 
-Nothing below has been done yet.
+Only step 1, the build, has been done, with the check above. The rest hasn't been done yet.
 
 1. Install the packages and build as in the [README](../README.md).
 2. Run `./syspulse` from Kitty under Niri. A window titled SysPulse should open and show live figures within a second.

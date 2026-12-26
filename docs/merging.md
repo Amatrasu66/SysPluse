@@ -2,6 +2,8 @@
 
 Each version of SysPulse waits on its own branch until it is merged into `main`. This page is the procedure for testing them one by one and merging each one that passes. A Claude Code session follows it when you type `/merge-versions`, and a person can follow it by hand.
 
+> **The Windows port stays off `main`.** By the owner's decision, 0.5.0 is kept on the `windows` branch (the same commits as `version/0.5.0`). This procedure leaves out `version/0.5.0` and `windows` unless the owner says otherwise. 0.3.0 and 0.4.0 were merged with it on 27 December 2026.
+
 - [What you need](#what-you-need)
 - [Start it](#start-it)
 - [What happens](#what-happens)
@@ -85,7 +87,8 @@ List the versions that aren't merged: `claude/syspulse-native-mvp` first if it i
 
 ```sh
 git branch -r --no-merged origin/main | sed 's/^ *//' \
-  | grep -E '^origin/(claude/syspulse-native-mvp|version/)'
+  | grep -E '^origin/(claude/syspulse-native-mvp|version/)' \
+  | grep -vx 'origin/version/0.5.0'      # the Windows port stays off main; see the note at the top
 ```
 
 Sort them with `sort -V` on the version number. Then check the line: the first must contain `origin/main`, and each one must contain the one before it.
