@@ -11,6 +11,7 @@
 - [Architecture](architecture.md): how the program is put together
 - [Development](development.md): commands, version branches and common changes
 - [Testing](testing.md): what was tested, and the checklist for real hardware
+- [Merging versions](merging.md): testing each version in order and merging it into `main`
 - [Design spec](spec/DESIGN_SPEC.md): what it should look like
 - [Contributing](../CONTRIBUTING.md) and [changelog](../CHANGELOG.md)
 

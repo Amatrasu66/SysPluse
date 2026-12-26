@@ -1,6 +1,8 @@
 # Working on SysPulse
 
-- Make a new branch, `version/<number>`, for every version with major changes. Rules: [docs/development.md](docs/development.md#versions-and-branches).
-- Never merge a pull request or push to `main`. The owner does that.
-- Read [CONTRIBUTING.md](CONTRIBUTING.md) and [handoff.md](handoff.md) before changing code.
-- Update the documentation and `CHANGELOG.md` in the same branch as the change.
+@AGENTS.md
+
+## For Claude Code
+
+- `/merge-versions` tests every version that isn't in `main` yet, oldest first, and merges each one that passes. It follows [docs/merging.md](docs/merging.md). Run it only when the owner types it.
+- Long commands: the build and tests take a few minutes on the owner's laptop. Run them in the background or with a long timeout rather than cutting them short.

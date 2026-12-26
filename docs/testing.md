@@ -15,6 +15,8 @@ Last result for 0.5.0: 101 passed on Linux and 99 on Windows, 0 failed, 0 lint f
 
 - **Windows only:** a whole live reading, the process list, ending a program that has a window, stopping one by force, and refusing to end Windows' own.
 
+`tools/check-version.sh` was run in the Linux VM on each version's newest commit: 0.3.0 (78 tests), 0.4.0 (85) and 0.5.0 (101) all passed the build, check, test, lint, probe and window steps.
+
 ## On Windows
 
 These run on GitHub's Windows Server 2025 VM after every push to a version branch. It has 4 logical CPUs and no graphics card, battery or temperature sensor.

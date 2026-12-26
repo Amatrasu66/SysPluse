@@ -103,6 +103,7 @@ Nothing is installed system-wide. [docs/install.md](docs/install.md) has every s
 | [Architecture](docs/architecture.md) | How the program is put together |
 | [Development](docs/development.md) | Commands, version branches, and adding a figure, page or setting |
 | [Testing](docs/testing.md) | What was tested and how, and the checklist for real hardware |
+| [Merging versions](docs/merging.md) | Testing each version and merging it into `main`, by hand or with `/merge-versions` in Claude Code |
 | [Changelog](CHANGELOG.md) | What changed in each version |
 
 ## Architecture

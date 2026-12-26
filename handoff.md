@@ -4,10 +4,13 @@
 
 **Do next:** build it on the Arch machine and go through the checklist in [docs/testing.md](docs/testing.md). The same file has one for a Windows PC.
 
+Agents start with [AGENTS.md](AGENTS.md) and [CONTEXT.md](CONTEXT.md).
+
 ## Commands
 
 ```sh
 ./tools/build.sh                 # fetch pinned dependencies if missing, then build ./syspulse
+tools/check-version.sh .         # build, check, test, lint, probe and a window test; ends PASSED or FAILED
 blood check app core probe
 blood test app core
 blood lint app core probe
@@ -44,4 +47,4 @@ The owner asked for a separate branch for every version with major changes. This
 
 ## Needs the owner's decision
 
-- Merging the pull request. First 0.3.0, then 0.4.0, then 0.5.0. Then remove the `git switch version/0.5.0` lines from `README.md` and `docs/install.md`.
+- Merging 0.3.0, then 0.4.0, then 0.5.0. `/merge-versions` in a local Claude Code session does it, following [docs/merging.md](docs/merging.md), and removes the `git switch version/0.5.0` lines afterwards.

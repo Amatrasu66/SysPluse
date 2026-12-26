@@ -42,7 +42,7 @@ Every version with major changes gets its own branch, so each can be reviewed an
 | Branch name | `version/<number>`, for example `version/0.4.0` |
 | Starts from | `main`. If the version before it isn't merged yet, start from that version's branch. |
 | Holds | Everything for that version: code, tests and documentation |
-| Ends as | One pull request into `main`. The owner decides when to merge it. |
+| Ends as | Merged into `main` with a merge commit, never squashed. The owner decides when; [Merging versions](merging.md) is the procedure. |
 | Afterwards | The branch stays, so the version can always be found |
 
 Small fixes and documentation for a version that isn't merged go on its own branch. Fixes to a merged version get a patch version, such as `version/0.4.1`.
@@ -64,7 +64,7 @@ git switch -c version/0.4.0 origin/main
 
 ### Before asking for a review
 
-- [ ] `check`, `test` and `lint` all pass
+- [ ] `tools/check-version.sh .` ends with `PASSED`
 - [ ] The window was run at 760×480 and at full size
 - [ ] A fresh clone of the branch builds
 - [ ] The Windows workflow passes, and its pictures look right
