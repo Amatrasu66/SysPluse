@@ -130,14 +130,14 @@ test "battery power reads both ways" {
     assert win_battery(b).is_none()
     b[1] = 1
     b[3] = 1
-    put_int(mut b, 12, 50_000)
-    put_int(mut b, 16, 25_000)
+    put_int(mut b, 8, 50_000)
+    put_int(mut b, 12, 25_000)
     // -10 W
-    put_int(mut b, 20, 0x1_0000_0000 - 10_000)
+    put_int(mut b, 16, 0x1_0000_0000 - 10_000)
     let .Some(d) = win_battery(b) else { assert false; return }
     assert d.percent == 50.0 && d.charge == .Discharging && d.watts == .Some(10.0) && d.seconds == .Some(9000)
     b[2] = 1
-    put_int(mut b, 20, 0x8000_0000)
+    put_int(mut b, 16, 0x8000_0000)
     let .Some(c) = win_battery(b) else { assert false; return }
     assert c.charge == .Charging && c.watts.is_none() && c.seconds.is_none()
 }

@@ -61,6 +61,7 @@ pub fn win_cpu(b: [u8]) -> CpuSample {
 }
 
 /// One entry of the SYSTEM_PROCESS_INFORMATION list.
+@derive(Copy)
 pub struct WinProcess {
     pub pid: u64
     /// When it began, which with the PID tells it from a later process.
@@ -193,18 +194,19 @@ pub fn win_disk_model(b: [u8]) -> Option<str> {
 /// A SYSTEM_BATTERY_STATE, in milliwatts and milliwatt hours. `.None` without a battery.
 pub fn win_battery(b: [u8]) -> Option<Battery> {
     if b[1] == 0 { return .None }
-    let full = int_at(b, 12)
-    let now = int_at(b, 16)
+    let full = int_at(b, 8)
+    let now = int_at(b, 12)
     if full == 0 || full == 0xFFFF_FFFF || now == 0xFFFF_FFFF { return .None }
     let raw = BatteryRaw { now: .Some(now * 1000), full: .Some(full * 1000) }
     // Signed: below zero while discharging, and the lowest number when unknown.
-    let flow = int_at(b, 20)
+    let flow = int_at(b, 16)
     if flow != 0x8000_0000 { raw.flow = .Some((if flow > 0x8000_0000 { 0x1_0000_0000 - flow } else { flow }) * 1000) }
     let status = if b[2] != 0 { "Charging" } else if b[3] != 0 { "Discharging" } else if now >= full { "Full" } else { "Idle" }
     battery("Battery", status, raw)
 }
 
 /// One value of a PDH_FMT_COUNTERVALUE_ITEM_W array.
+@derive(Copy)
 pub struct WinCounter {
     pub name_at: u64
     pub value: f64

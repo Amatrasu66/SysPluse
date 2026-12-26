@@ -4,6 +4,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define UNICODE
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <iphlpapi.h>
 #include <netioapi.h>
@@ -72,9 +73,9 @@ SIZE(SYSTEM_BATTERY_STATE, 32);
 AT(SYSTEM_BATTERY_STATE, BatteryPresent, 1);
 AT(SYSTEM_BATTERY_STATE, Charging, 2);
 AT(SYSTEM_BATTERY_STATE, Discharging, 3);
-AT(SYSTEM_BATTERY_STATE, MaxCapacity, 12);
-AT(SYSTEM_BATTERY_STATE, RemainingCapacity, 16);
-AT(SYSTEM_BATTERY_STATE, Rate, 20);
+AT(SYSTEM_BATTERY_STATE, MaxCapacity, 8);
+AT(SYSTEM_BATTERY_STATE, RemainingCapacity, 12);
+AT(SYSTEM_BATTERY_STATE, Rate, 16);
 IS(SystemBatteryState, 5);
 
 SIZE(PDH_FMT_COUNTERVALUE_ITEM_W, 24);

@@ -258,7 +258,7 @@ priv fn win_collect_storage() -> Vec<FilesystemInfo> needs { WinSys } {
     out
 }
 
-priv fn win_collect_disks(mut c: Collector) -> Vec<DiskActivity> needs { WinSys, std.sys.Clock } fails { CollectError } {
+priv fn win_collect_disks(mut c: Collector) -> Vec<DiskActivity> needs { WinSys, std.sys.Clock } {
     let out: Vec<DiskActivity> = []
     if std.os.target() is .Windows {
         let now = std.sys.Clock.now()
@@ -429,7 +429,7 @@ pub fn win_refresh(mut c: Collector) -> Snapshot needs { WinSys, std.sys.Clock }
     let network = try win_collect_network(mut c)
     let graphics = win_graphics(read_counter(c.win.engines))
     let processes = try win_collect_processes(mut c, graphics)
-    let disks = try win_collect_disks(mut c)
+    let disks = win_collect_disks(mut c)
     let gpus = win_collect_gpus(mut c, graphics)
     let storage = win_collect_storage()
     let sensors = win_collect_sensors(c.win)
@@ -439,6 +439,6 @@ pub fn win_refresh(mut c: Collector) -> Snapshot needs { WinSys, std.sys.Clock }
     Snapshot {
         seq: c.seq, at_ns, took_ns: if at_ns > start { at_ns - start } else { 0 }
         cpu, memory, network, storage: .Ok(storage), processes, system: .Ok(SystemMetrics { uptime_s, load: .None })
-        disks, gpus, sensors, batteries, sockets: .Err(.Unavailable)
+        disks: .Ok(disks), gpus, sensors, batteries, sockets: .Err(.Unavailable)
     }
 }
