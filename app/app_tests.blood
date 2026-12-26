@@ -84,10 +84,10 @@ test "every page draws a full reading at the default, a small and a television s
     let expect: [(Page, [str; 3]); 10] = [
         (.Overview, ["41.0%", "Arch Linux", "firefox"])
         (.Cpu, ["41.0%", "CPU 1", "2300 MHz"])
-        (.Memory, ["25.0%", "Reclaimable cache", "MemAvailable"])
+        (.Memory, ["25.0%", "Reclaimable cache", here("MemAvailable", "Task Manager")])
         (.Processes, ["42", "firefox", "31.0%"])
-        (.Storage, ["93.0%", "Network mount", "3.0 MiB/s read"])
-        (.Network, ["2.0 KiB/s", "Through wlan0", "31.0 KiB/s"])
+        (.Storage, ["93.0%", here("Network mount", "Network drive"), "3.0 MiB/s read"])
+        (.Network, ["2.0 KiB/s", "Through wlan0", here("31.0 KiB/s", "administrators")])
         (.Gpu, ["Intel HD Graphics 520", "12.5%", "450 MHz, up to 1000 MHz"])
         (.Sensors, ["61 °C", "2900 rpm", "Discharging at 9.5 W, 2 h 5 min until empty"])
         (.Alerts, ["Hottest sensor", "Send a test", "/ is nearly full"])
@@ -109,8 +109,8 @@ test "a source that can't be read is named, never drawn as zero" {
     for p in PAGES {
         s.page = p
         let text = screen(s, 1180.0, 760.0)
-        if p == .Gpu { assert text.contains("No graphics card was found") }
-        else if p == .Sensors { assert text.contains("reports no temperatures") && text.contains("no battery") }
+        if p == .Gpu { assert text.contains(here("No graphics card was found", "no figures for a graphics card")) }
+        else if p == .Sensors { assert text.contains("no temperatures") && text.contains("no battery") }
         else if p != .Settings && p != .Alerts { assert text.contains("Permission denied") }
         assert !text.contains("0.0%")
     }
@@ -172,7 +172,9 @@ test "the process table always fits, and never gives up its figures" {
             if c.key == .Cpu || c.key == .Memory { figures += 1 }
         }
         assert used <= w && figures == 2
-        assert columns.len() == count
+        // Windows has no traffic for each process, so two columns fewer.
+        let traffic: u64 = if std.os.target() is .Windows && count >= 6 { 2 } else { 0 }
+        assert columns.len() == count - traffic
     }
 }
 
@@ -429,7 +431,7 @@ test "Overview says what is slowing the computer down" {
     assert verdict(calm, full).lead == "Memory is 94% full" && verdict(calm, full).detail.contains("firefox holds the most")
     let waiting = reading(1, .Some(5.0))
     waiting.disks = .Ok([syspulse.core.DiskActivity { name: "sda", model: .None, read_total: 1, written_total: 1, read_rate: .Some(1.0), write_rate: .Some(1.0), busy: .Some(96.0) }])
-    assert verdict(calm, waiting).lead == "The disk sda is busy 96% of the time"
+    assert verdict(calm, waiting).lead == "${here("The disk sda", "sda")} is busy 96% of the time"
     let hog = reading(1, .Some(50.0))
     hog.processes = .Ok(syspulse.core.ProcessList { items: [proc(9, "make", 99.0, 80)], unreadable: 0 })
     assert verdict(calm, hog).lead == "make keeps a whole logical CPU busy"

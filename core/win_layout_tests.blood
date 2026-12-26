@@ -90,6 +90,7 @@ test "only connections people know are listed" {
     assert i.rx == 5_000_000_000 && i.tx == 70
     // Unplugged hardware stays listed; a software adapter only while it's in use.
     assert win_interface(interface_row("Ethernet", "Realtek", 6, 5, 2)).is_some()
+    assert win_interface(interface_row("Ethernet 3", "Realtek", 6, 5, 6)).is_none()
     assert win_interface(interface_row("VPN", "WireGuard", 53, 0, 1)).is_some()
     assert win_interface(interface_row("VPN", "WireGuard", 53, 0, 2)).is_none()
     assert win_interface(interface_row("Loopback", "Loopback", 24, 0, 1)).is_none()

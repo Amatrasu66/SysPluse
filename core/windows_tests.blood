@@ -1,6 +1,9 @@
 /// The real calls, on a real Windows. These don't run anywhere else.
 namespace syspulse.core
 
+/// Rates need two readings of the real system, and windows open when they're ready.
+priv fn let_time_pass(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
+
 @target(os: "windows")
 test "Windows answers every reading" {
     provide { std.sys.Host, StatvfsSys, LinuxSys, WinSys, Disks.Live, Sockets.Live } {
@@ -11,7 +14,7 @@ test "Windows answers every reading" {
         let c = Collector.new()
         let first = c.refresh()
         assert first.took_ns > 0
-        std.sys.Clock.sleep(std.time.seconds(1))
+        let_time_pass(1000)
         let s = c.refresh()
 
         let .Ok(cpu) = s.cpu else { assert false; return }
@@ -48,7 +51,7 @@ test "Windows' processes have names, owners and figures" {
     provide { std.sys.Host, StatvfsSys, LinuxSys, WinSys, Disks.Live, Sockets.Live } {
         let c = Collector.new()
         let _ = c.refresh()
-        std.sys.Clock.sleep(std.time.millis(500))
+        let_time_pass(500)
         let s = c.refresh()
         let .Ok(list) = s.processes else { assert false; return }
         assert list.items.len() > 20
@@ -111,7 +114,7 @@ test "ending a program with a window closes it as the X button does" {
         // The window takes a moment to appear.
         for _ in 0..100 {
             if refused(pid, started, .End).is_none() { asked = true; break }
-            std.sys.Clock.sleep(std.time.millis(100))
+            let_time_pass(100)
         }
         if !asked { let _ = refused(pid, started, .Kill) }
         let exit = child.close_exit()?

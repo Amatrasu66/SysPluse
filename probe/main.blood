@@ -13,7 +13,7 @@ priv fn report(host: syspulse.core.HostInfo, s: syspulse.core.Snapshot) -> str {
     }
     match s.cpu {
         .Ok(c) => {
-            out.push("cpu       ${syspulse.core.percent_text(c.percent)}")
+            out.push("cpu       ${syspulse.core.percent_text(c.percent)} at ${c.mhz ?? 0} MHz")
             for core in c.cores { out.push("  cpu${core.id} ${syspulse.core.percent_text(core.percent)}") }
             out.push("\n")
         }

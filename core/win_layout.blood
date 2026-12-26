@@ -160,17 +160,18 @@ pub fn win_interface_indexes(b: [u8]) -> Vec<u64> {
 }
 
 /// A MIB_IF_ROW2, or `.None` for the many entries that aren't a network connection people know:
-/// loopback, the filters stacked on each adapter, and idle software adapters.
+/// loopback, the filters stacked on each adapter, adapters that have been taken out, and idle software adapters.
 pub fn win_interface(b: [u8]) -> Option<WinInterface> {
     let flags = b[1152]
     let hardware = flags & 1 != 0
     let filter = flags & 2 != 0
     let up = int_at(b, 1156) == 1
-    if int_at(b, 1128) == 24 || filter || !(hardware || up) { return .None }
+    let absent = int_at(b, 1156) == 6
+    if int_at(b, 1128) == 24 || filter || absent || !(hardware || up) { return .None }
     if wide_at(b, 542, 257).starts_with("WAN Miniport") { return .None }
     let name = wide_at(b, 28, 257)
     if name.is_empty() { return .None }
-    let state = match int_at(b, 1156) { 1 => "up", 2 => "down", 5 => "dormant", 6 => "not present", 7 => "no link", _ => "unknown" }
+    let state = match int_at(b, 1156) { 1 => "up", 2 => "down", 5 => "dormant", 7 => "no link", _ => "unknown" }
     .Some(WinInterface { index: int_at(b, 8), name, rx: word_at(b, 1208), tx: word_at(b, 1280), state })
 }
 
