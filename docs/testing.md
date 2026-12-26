@@ -8,14 +8,14 @@ blood test app core
 blood lint app core probe
 ```
 
-Last result, in the cloud VM: 78 passed, 0 failed, 0 lint findings.
+Last result, in the cloud VM: 85 passed, 0 failed, 0 lint findings.
 
 - **`core/`, 56 tests:** every parser with normal, odd and broken input; CPU, process and network deltas including counter resets and reused PIDs; sorting and search; whole refreshes against an in-memory `/proc`, including permission errors and vanished files; disk, sensor, battery, GPU and connection figures from sample data; signals; alert rules; the notification message; and the settings file, damaged or not.
-- **`app/`, 22 tests:** every page drawn without a window at three sizes, before the first reading, with data and with every source failing; clicks and typing through the real event path; live, paused and stalled states; bounded histories; warning thresholds; peaks; the process table fitting every width; the pointer readout; choosing, confirming and cancelling before a process is ended; alerts; restored settings; and the `ui` package's own layout linter on every page.
+- **`app/`, 29 tests:** every page drawn without a window at three sizes and in both themes, before the first reading, with data and with every source failing; clicks and typing through the real event path; live, paused and stalled states; bounded histories; warning thresholds; peaks; the process table fitting every width; the pointer readout; what Overview says is slowing the computer down; the heat map with two and 128 logical CPUs;  choosing, confirming and cancelling before a process is ended; alerts; restored settings; and the `ui` package's own layout linter on every page.
 
 ## By hand in the cloud VM
 
-These are for 0.3.0 unless a row says otherwise.
+These are for 0.4.0 unless a row says otherwise. The redesign left `core/` alone except for the theme setting, so checks of the readings themselves are from 0.3.0.
 
 | Check | Result |
 |---|---|
@@ -25,18 +25,21 @@ These are for 0.3.0 unless a row says otherwise.
 | A settings file edited by hand | Its values were used, and an unknown line ignored |
 | Mouse on Wayland | **Not tested**: the headless session has no pointer |
 | Sizes 760×480, 1180×760, 1920×1080, and 2× scale | Works |
-| Pointing at the strips on Overview, GPU, Network and Storage | Works |
+| Light theme, chosen in Settings | Works. The keyboard ring changes with it. |
+| Choosing a program on Overview | Opens it on Processes, still running |
+| Its own CPU use at 1-second refresh, software graphics driver | About 9% of one logical CPU; 0.3.0 used about 6.5% |
+| Pointing at the heat map on Overview | Works |
 | End on a `sleep` started for the test | Asked first; Cancel left it running; End ended it |
 | End, then Force stop, on a script that ignores being asked | "Still running", then stopped |
-| As an ordinary user, ending root's process and PID 1 | Refused with the reason. Both kept running. |
-| Two programs moving 2.4 MiB/s over TCP | Both shown at 2.4 MiB/s, one down and one up |
-| Notifications on a real D-Bus session with a stand-in service | A full filesystem, a hot sensor, a low battery and the test message all arrived |
-| No notification service, and no session bus | Each named on the Alerts page |
+| As an ordinary user, ending root's process and PID 1 (0.3.0) | Refused with the reason. Both kept running. |
+| Two programs moving 2.4 MiB/s over TCP (0.3.0) | Both shown at 2.4 MiB/s, one down and one up |
+| Notifications on a real D-Bus session with a stand-in service (0.3.0) | A full filesystem, a hot sensor, a low battery and the test message all arrived |
+| No notification service, and no session bus (0.3.0) | Each named on the Alerts page |
 | Settings after a restart | Restored |
-| Settings file damaged, or its folder not writable | Starts with the usual settings; says it can't save |
+| Settings file damaged, or its folder not writable (0.3.0) | Starts with the usual settings; says it can't save |
 | Temperatures, fan, battery and two graphics cards | **Simulated** with files placed over `/sys/class`. The VM has none of them. |
 | Search, sort, scroll, pause, change interval | Works |
-| Closing 0 to 3 s after opening, 10 times on four CPUs and 6 on one | Exit code 0 every time |
+| Closing 0 to 2 s after opening, 8 times on four CPUs and 5 on one | Exit code 0 every time |
 | Restricted to one CPU | Works |
 | Started from another folder and through a symbolic link (0.2.0) | Works, with its font |
 | Font file missing (0.2.0) | Falls back to the system sans-serif |
@@ -69,7 +72,7 @@ Nothing below has been done yet.
 6. Compare with `free -b`, `df -B1 /`, `ps aux --sort=-%cpu | head` and `ip -s link`.
 7. Download something large and watch the Network page. Unplug or switch the network and check that the page recovers.
 8. On the CPU page, "Average clock now" should show a value on real hardware.
-9. Pause, wait ten seconds and resume. The pens should lift while it's paused, and the strip should show a gap after.
+9. Pause, wait ten seconds and resume. The graphs should show a gap for the time it was paused.
 10. Suspend and resume the laptop. Figures should settle within two refreshes.
 11. Close the window, then run `pgrep syspulse`. It should print nothing.
 12. Leave it on Overview for a minute and note its own CPU and memory on the Processes page.

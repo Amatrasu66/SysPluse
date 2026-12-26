@@ -43,6 +43,7 @@ priv fn work(jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, bus
 priv fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.window_with(ui.app.MAIN, "SysPulse", ui.app.WindowSpec {
         kind: .Standard { initial_size: ui.app.Size { w: 1180.0, h: 760.0 }, min: .Some(ui.app.Size { w: 760.0, h: 480.0 }) }
+        theme: if s.light { .Light } else { .Dark }
     })
     // Keeps ticking while paused so the age on screen stays true.
     sh.every("tick", std.time.seconds(s.interval_s.to_i64()), .Tick)

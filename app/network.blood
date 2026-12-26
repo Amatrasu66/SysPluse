@@ -41,7 +41,7 @@ pub fn network_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot,
     let names: Vec<(str, str)> = []
     for i in net.interfaces { names.push((i.name.clone(), i.name.clone())) }
     // Names are at most 15 bytes, so a button is at most about 170 pt.
-    picker(mut v, names, shown.name, w, 170.0) { name => .Pick { name: name.clone() } }
+    picker(mut v, look, names, shown.name, w, 170.0) { name => .Pick { name: name.clone() } }
     let up = Side { label: "Down", rate: shown.rx_rate, total: "${syspulse.core.bytes_text(shown.rx_total)} received" }
     let down = Side { label: "Up", rate: shown.tx_rate, total: "${syspulse.core.bytes_text(shown.tx_total)} sent" }
     flow_panel(mut v, s, s.shown_traffic(), up, down, w, 240.0 + extra, look)

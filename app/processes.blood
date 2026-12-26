@@ -74,47 +74,51 @@ priv fn target_bar(mut v: ui.View<Msg>, s: State, t: Target, look: Look) {
     v.row("target", ui.Box { gap: 8.0, min_h: 36.0, align: .Center }) { mut v =>
         v.text_box("text", target_text(s, t), .Fill, .Hug, look.body)
         if t.asking is .Some(g) {
-            choice(mut v, "yes", signal_name(g), true, .Confirm)
-            choice(mut v, "no", "Cancel", false, .Select { pid: t.pid, started: t.started, name: t.name.clone() })
+            act(mut v, look, "yes", signal_name(g), .Confirm)
+            choice(mut v, look, "no", "Cancel", false, .Select { pid: t.pid, started: t.started, name: t.name.clone() })
             return
         }
         if s.target_alive() {
-            choice(mut v, "end", "End", false, .Ask { signal: .End })
-            choice(mut v, "kill", "Force stop", false, .Ask { signal: .Kill })
+            choice(mut v, look, "end", "End", false, .Ask { signal: .End })
+            choice(mut v, look, "kill", "Force stop", false, .Ask { signal: .Kill })
         }
-        choice(mut v, "close", "Close", false, .Deselect)
+        choice(mut v, look, "close", "Close", false, .Deselect)
     }
 }
 
-priv fn search(mut v: ui.View<Msg>, s: State) {
+priv fn search(mut v: ui.View<Msg>, s: State, look: Look) {
     v.row("tools", ui.Box { gap: 8.0, align: .Center }) { mut v =>
         let st = v.style(ui.Style {
-            bg: .Some(well()), border_w: 1.0, border: .Some(outline()), radius: 6.0, pad: ui.Insets.xy(12.0, 8.0)
+            bg: .Some(look.ink.well), border_w: 1.0, border: .Some(look.ink.outline), radius: 8.0, pad: ui.Insets.xy(12.0, 8.0)
             // Dimmed while it only shows its prompt.
-            color: .Some(if s.query.is_empty() { secondary() } else { text() }), caret_ink: .Some(text())
-            font: ui.Font.sized(BODY_PT, FACE)
+            color: .Some(if s.query.is_empty() { look.ink.secondary } else { look.ink.text }), caret_ink: .Some(look.ink.text)
+            font: ui.Font.sized(BODY_PT, FACE), focus_for: v.scope_id().child("search")
         })
-        v.field("search", "Search name, PID or user", s.query, ui.FieldSpec { w: .Fixed(320.0), h: .Fixed(36.0), style: st }) { move q =>
+        v.field("search", "Name, PID or user", s.query, ui.FieldSpec { w: .Fixed(320.0), h: .Fixed(36.0), style: st }) { move q =>
             Msg.Query { text: move q }
         }
-        if !s.query.is_empty() { choice(mut v, "clear", "Clear", false, .Query { text: "" }) }
+        if s.query.is_empty() {
+            let cap = v.style(ui.Style { border_w: 1.0, border: .Some(look.ink.outline), radius: 4.0 })
+            v.row("keys", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: cap }) { mut v => v.text("text", "Ctrl F", look.small) }
+        }
+        if !s.query.is_empty() { choice(mut v, look, "clear", "Clear", false, .Query { text: "" }) }
     }
 }
 
-priv fn head(mut v: ui.View<Msg>, order: syspulse.core.SortOrder, columns: Vec<Column>) {
+priv fn head(mut v: ui.View<Msg>, order: syspulse.core.SortOrder, columns: Vec<Column>, look: Look) {
     v.row("head", ui.Box { h: .Fixed(36.0), gap: CELL_GAP, align: .Center, pad: ui.Insets.xy(ROW_PAD, 0.0) }) { mut v =>
         for c in columns {
             let on = order.key == c.key
             let mark = if !on { "" } else if order.descending { " ↓" } else { " ↑" }
             let st = v.style(ui.Style {
                 font: ui.Font.aligned(SMALL_PT, FACE, if c.right { .Right } else { .Left })
-                color: .Some(if on { text() } else { secondary() }), hover_color: .Some(text())
+                color: .Some(if on { look.ink.text } else { look.ink.secondary }), hover_color: .Some(look.ink.text)
                 pad: ui.Insets.xy(0.0, 8.0), bg: .Some(ui.Color.clear())
             })
             v.button_box(c.label, "${c.label}$mark", .Fixed(c.width), .Fixed(36.0), st, .Sort { key: c.key })
         }
     }
-    let line = v.style(ui.Style { bg: .Some(ruling()) })
+    let line = v.style(ui.Style { bg: .Some(look.ink.ruling) })
     v.rect("rule", ui.Box { h: .Fixed(1.0), style: line })
 }
 
@@ -126,12 +130,12 @@ pub fn processes_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapsho
     }
     let order = syspulse.core.select(list.items, s.query, s.order)
     let columns = columns_for(w)
-    search(mut v, s)
-    let table = v.style(ui.Style { bg: .Some(well()), radius: 4.0, clip_children: true })
-    let chosen = v.style(ui.Style { bg: .Some(raised()) })
-    let plain_row = v.style(ui.Style { bg: .Some(well()), hover_bg: .Some(ruling()) })
+    search(mut v, s, look)
+    let table = v.style(ui.Style { bg: .Some(look.ink.well), radius: 8.0, clip_children: true })
+    let chosen = v.style(ui.Style { bg: .Some(look.ink.raised) })
+    let plain_row = v.style(ui.Style { bg: .Some(look.ink.well), hover_bg: .Some(look.ink.hover) })
     v.col("table", ui.Box { h: .Fill, style: table }) { mut v =>
-        head(mut v, s.order, columns)
+        head(mut v, s.order, columns, look)
         if order.is_empty() {
             v.col("none", ui.Box { pad: ui.Insets.all(24.0) }) { mut v => v.text("text", "No process matches \"${fit(s.query, 320.0, BODY_PT)}\"", look.dim) }
         }
@@ -140,9 +144,10 @@ pub fn processes_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapsho
                 let p = list.items[at]
                 let on = if s.target is .Some(t) { t.pid == p.pid && t.started == p.started } else { false }
                 // Keyed by PID, so a row keeps its identity when the order changes.
-                v.row_ix(p.pid, ui.Box { h: .Fixed(28.0), gap: CELL_GAP, align: .Center, pad: ui.Insets.xy(ROW_PAD, 0.0), style: if on { chosen } else { plain_row } }) { mut v =>
+                v.row_ix(p.pid, ui.Box { h: .Fixed(32.0), gap: CELL_GAP, align: .Center, pad: ui.Insets.xy(ROW_PAD, 0.0), style: if on { chosen } else { plain_row } }) { mut v =>
                     v.on_click(.Select { pid: p.pid, started: p.started, name: p.name.clone() })
                     for c in columns {
+                        if c.key == .Cpu { heat_chip(mut v, c.label, p.cpu, c.width, look); continue }
                         let plain = c.key != .Pid && c.key != .User && c.key != .State
                         let st = if c.right { if plain { look.num } else { look.num_dim } } else if plain { look.body } else { look.dim }
                         v.text_box(c.label, fit(cell(p, c.key), c.width, BODY_PT), .Fixed(c.width), .Hug, st)

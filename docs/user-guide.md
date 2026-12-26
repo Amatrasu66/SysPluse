@@ -1,6 +1,6 @@
 # User guide
 
-This guide describes SysPulse 0.3.0. To build and start it, see [Install](install.md).
+This guide describes SysPulse 0.4.0. To build and start it, see [Install](install.md).
 
 - [The window](#the-window)
 - [Pages](#pages)
@@ -12,7 +12,7 @@ This guide describes SysPulse 0.3.0. To build and start it, see [Install](instal
 
 ## The window
 
-![The Overview page with the pointer on the strip, showing the values 17 seconds ago](screenshots/overview.png)
+![The Overview page](screenshots/overview.png)
 
 **Sidebar.** Choose a page on the left. Most pages show their main figure beside their name, so you can keep an eye on everything from any page. The number beside Alerts is how many are active.
 
@@ -25,26 +25,33 @@ This guide describes SysPulse 0.3.0. To build and start it, see [Install](instal
 | Paused | You pressed Pause. Alerts wait too. |
 | Not updating | No reading has arrived for more than three intervals |
 
-**Strips.** Each graph is a strip with the newest reading on the right. It holds the last 120 readings, which is 4 minutes at the usual 2-second rate. A gap means nothing was recorded, for example while you were paused.
+**Graphs.** The newest reading is on the right. A graph starts with room for 30 readings, then 60, then 120, which is 4 minutes at the usual 2-second rate. A gap means nothing was recorded, for example while you were paused.
 
-**Exact values.** Point at a strip. A line marks the nearest reading, with its value beside it and its age underneath. On Overview the line crosses CPU, memory and network together, so you can see what happened at the same moment.
+**Exact values.** Point at a graph. A line marks the nearest reading, its age appears underneath, and the figures beside the graph change to that moment. On Overview the line crosses every band, memory and network together, so you can see what happened at the same time.
+
+![Pointing at the heat map to read out an earlier moment](screenshots/pointer.png)
 
 **Missing figures.** "—" means there is no figure, not zero. If a source can't be read, the page says why.
 
 ## Pages
 
 ### Overview
-CPU, memory and network on one clock, how full your main filesystem is, the busiest processes, and what memory is used for.
+A sentence at the top says what is slowing the computer down, or that nothing is. SysPulse checks, in this order: a busy CPU, full memory, a disk that is busy most of the time, a hot sensor, and a program that keeps a whole logical CPU to itself. The CPU figure in the sentence is the average of the last four readings, so a single spike doesn't change it.
+
+- **Using the most** lists the programs using the most CPU. Choose one to open it on the Processes page, where you can end it. Nothing ends until you say yes there.
+- **The heat map** has one band for each logical CPU. A dark band is idle and a bright one is busy; in the light theme, pale is idle and deep red is busy. One bright band among dark ones is a program that can use only one CPU. With more than 32 logical CPUs, neighbours share a band.
+- **Memory and network** run below it on the same clock.
+- **The last row** shows storage and, where the computer has them, the hottest sensor, graphics and battery. Choose one to open its page.
 
 ### CPU
 ![The CPU page](screenshots/cpu.png)
 
-Total use with its peak, each logical CPU, the average clock, and the load average over 1, 5 and 15 minutes.
+Total use with its peak, the past of each logical CPU as a band of heat, the average clock, and the load average over 1, 5 and 15 minutes.
 
 ### Memory
 ![The Memory page](screenshots/memory.png)
 
-Total use with its peak, then how memory divides into used, reclaimable cache and free, and swap.
+How memory divides into used, reclaimable cache and free, and swap. Then use over time with its peak, and the six programs holding the most.
 
 ### GPU
 How busy the graphics card is, its clock, its memory if the driver reports it, and the programs using it. With more than one card, choose between them at the top. The note at the bottom says how the figure was obtained. NVIDIA's own driver and Intel's `xe` driver aren't supported.
@@ -119,6 +126,7 @@ The list at the bottom keeps the last 20 alerts until you close the window. Aler
 
 SysPulse saves these as you change them:
 
+- the dark or light theme
 - the refresh rate: every 1, 2 or 5 seconds
 - how processes are sorted
 - the network interface you chose
@@ -132,6 +140,7 @@ The file is `~/.config/syspulse/settings`, or `$XDG_CONFIG_HOME/syspulse/setting
 
 ```ini
 # SysPulse settings. Changes made here are read the next time it starts.
+theme = dark
 interval = 2
 sort = cpu down
 interface = wlan0
@@ -145,6 +154,7 @@ alert.battery = on 15
 
 | Name | Values |
 |---|---|
+| `theme` | `dark` or `light` |
 | `interval` | `1`, `2` or `5` |
 | `sort` | `pid`, `name`, `user`, `state`, `cpu`, `memory`, `download` or `upload`, then `up` or `down` |
 | `interface` | An interface name. Remove the line to follow your internet connection. |

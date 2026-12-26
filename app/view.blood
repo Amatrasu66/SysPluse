@@ -1,33 +1,39 @@
 /// The window: sidebar, header and the current page.
 namespace syspulse.app
 
+/// The first page of each group and what the group is called. The last sits at the bottom.
+priv fn group_before(p: Page) -> Option<str> {
+    match p { .Cpu => .Some("Hardware"), .Alerts => .Some(""), _ => .None }
+}
+
+priv fn page_row(mut v: ui.View<Msg>, s: State, p: Page, look: Look) {
+    let on = s.page == p
+    let st = v.style(ui.Style {
+        bg: .Some(if on { look.ink.raised } else { look.ink.sidebar })
+        hover_bg: .Some(if on { look.ink.raised } else { look.ink.hover })
+        radius: 8.0, focus_for: v.scope_id().child(p.title())
+    })
+    v.row(p.title(), ui.Box { h: .Fixed(32.0), gap: 12.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: st }) { mut v =>
+        v.on_click(.Show { page: p })
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, p.title())
+        icon(mut v, p, if on { look.ink.text } else { look.ink.muted })
+        v.text_box("name", p.title(), .Fill, .Hug, if on { look.body } else { look.dim })
+        let figure = if s.latest is .Some(snap) { sidebar_figure(p, s, snap) } else { "" }
+        if !figure.is_empty() { v.text("now", figure, if on { look.body } else { look.dim }) }
+    }
+}
+
 priv fn sidebar(mut v: ui.View<Msg>, s: State, look: Look) {
-    let side = v.style(ui.Style { bg: .Some(sidebar_bg()) })
-    v.col("sidebar", ui.Box { w: .Fixed(SIDEBAR_W), h: .Fill, gap: 2.0, pad: ui.Insets.xy(12.0, 20.0), style: side }) { mut v =>
-        v.row("brand", ui.Box { align: .Center, h: .Fixed(36.0), pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-            v.text("name", "SysPulse", look.heading)
-        }
-        v.spacer("space", .Fill, .Fixed(16.0))
+    let side = v.style(ui.Style { bg: .Some(look.ink.sidebar) })
+    v.col("sidebar", ui.Box { w: .Fixed(SIDEBAR_W), h: .Fill, gap: 2.0, pad: ui.Insets.xy(12.0, 16.0), style: side }) { mut v =>
+        v.row("brand", ui.Box { align: .Center, h: .Fixed(40.0), pad: ui.Insets.xy(12.0, 0.0) }) { mut v => v.text("name", "SysPulse", look.heading) }
         for p in PAGES {
-            if p == .Settings { v.spacer("push", .Fill, .Fill) }
-            let on = s.page == p
-            let st = v.style(ui.Style {
-                bg: .Some(if on { raised() } else { sidebar_bg() })
-                hover_bg: .Some(raised())
-                color: .Some(if on { text() } else { secondary() })
-                font: ui.Font.sized(BODY_PT, FACE)
-                radius: 6.0
-                pad: ui.Insets.xy(12.0, 8.0)
-            })
-            v.stack(p.title(), ui.Box { h: .Fixed(36.0) }) { mut v =>
-                v.button_box("go", p.title(), .Fill, .Fill, st, .Show { page: p })
-                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-                if s.latest is .Some(snap) {
-                    v.row("now", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-                        v.text_box("figure", sidebar_figure(p, s, snap), .Fill, .Hug, if on { look.num } else { look.num_dim })
-                    }
+            if group_before(p) is .Some(name) {
+                if name.is_empty() { v.spacer("push", .Fill, .Fill) } else {
+                    v.row("group", ui.Box { h: .Fixed(40.0), align: .End, pad: ui.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: 6.0 } }) { mut v => v.text("name", name, look.small) }
                 }
             }
+            page_row(mut v, s, p, look)
         }
     }
 }
@@ -62,17 +68,17 @@ priv fn subtitle(s: State, snap: syspulse.core.Snapshot) -> str {
 }
 
 priv fn header(mut v: ui.View<Msg>, s: State, w: f32, look: Look) {
-    v.col("header", ui.Box { gap: 4.0 }) { mut v =>
-        v.row("top", ui.Box { gap: 16.0, align: .Center, h: .Fixed(36.0) }) { mut v =>
+    v.col("header", ui.Box {}) { mut v =>
+        v.row("top", ui.Box { gap: 16.0, align: .Center, h: .Fixed(40.0) }) { mut v =>
             v.text_box("title", s.page.title(), .Fill, .Hug, look.title)
             let (label, color) = match s.status() {
-                .Starting => ("Starting", muted())
-                .Live => ("Live, every ${s.interval_s} s", accent())
-                .Paused => ("Paused, last read ${ago(s.age_s())}", warn())
-                .Stale => ("Not updating, last read ${ago(s.age_s())}", bad())
+                .Starting => ("Starting", look.ink.muted)
+                .Live => ("Live, every ${s.interval_s} s", look.ink.good)
+                .Paused => ("Paused, last read ${ago(s.age_s())}", look.ink.warn)
+                .Stale => ("Not updating, last read ${ago(s.age_s())}", look.ink.bad)
             }
             tag(mut v, "status", label, color, look)
-            choice(mut v, "pause", if s.paused { "Resume" } else { "Pause" }, false, .TogglePause)
+            choice(mut v, look, "pause", if s.paused { "Resume" } else { "Pause" }, false, .TogglePause)
         }
         if s.latest is .Some(snap) { v.text_box("subtitle", fit(subtitle(s, snap), w, BODY_PT), .Fill, .Hug, look.dim) }
     }
@@ -82,8 +88,8 @@ priv fn header(mut v: ui.View<Msg>, s: State, w: f32, look: Look) {
 pub fn search_id() -> ui.Id { ui.key("root").child("main").child("processes").child("tools").child("search") }
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
-    let look = Look.new(mut v)
-    let base = v.style(ui.Style { bg: .Some(panel()) })
+    let look = Look.new(mut v, s.light)
+    let base = v.style(ui.Style { bg: .Some(look.ink.panel) })
     let w = std.num.max((v.width() - SIDEBAR_W - 2.0 * PAGE_PAD).floor(), 420.0)
     // Height beyond the size the pages are laid out for; strips and lists grow into it.
     let extra = std.num.max((v.height() - 760.0).floor(), 0.0)
@@ -91,9 +97,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     if s.target.is_some() { v.key(ui.KeyIn.Escape, ui.Mods {}, .Deselect) }
     v.row("root", ui.Box { w: .Fill, h: .Fill, style: base }) { mut v =>
         sidebar(mut v, s, look)
-        v.col("main", ui.Box { w: .Fill, h: .Fill, gap: 20.0, pad: ui.Insets { left: PAGE_PAD, top: 20.0, right: PAGE_PAD, bottom: 0.0 } }) { mut v =>
+        v.col("main", ui.Box { w: .Fill, h: .Fill, gap: 20.0, pad: ui.Insets { left: PAGE_PAD, top: 16.0, right: PAGE_PAD, bottom: 0.0 } }) { mut v =>
             header(mut v, s, w, look)
-            let body = ui.Box { h: .Fill, gap: 28.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 20.0 } }
+            let body = ui.Box { h: .Fill, gap: 24.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 20.0 } }
             if s.page == .Settings { v.scroll("Settings", body) { mut v => settings_page(mut v, s, w, look) }; return }
             if s.page == .Alerts { v.scroll("Alerts", body) { mut v => alerts_page(mut v, s, w, look) }; return }
             let .Some(snap) = s.latest else { v.text("waiting", "Collecting the first readings", look.dim); return }

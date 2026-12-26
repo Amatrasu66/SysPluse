@@ -27,7 +27,9 @@
 - Every process row is laid out on each refresh. This was tested with about 90 processes, not thousands.
 - In a narrow window the process table leaves out State, then User, then Download and Upload. Search still finds processes by user.
 - B612 covers Latin text. Process names in other scripts use a system font.
-- The interface is in English with a dark theme only.
+- The interface is in English.
+- The theme is the one you choose in Settings. It doesn't follow the desktop's.
+- With the keyboard, a chosen process row is shown by its shade, without the ring other controls get.
 
 ## Platform
 - x86-64 only, because the build script pins that `wgpu-native` release.

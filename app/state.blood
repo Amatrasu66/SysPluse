@@ -1,13 +1,13 @@
 /// What the window knows and how messages change it. Nothing here touches the host.
 namespace syspulse.app
 
-pub const VERSION: str = "0.3.0"
+pub const VERSION: str = "0.4.0"
 pub const BLOOD_VERSION: str = "0.0.23"
 
 @derive(Copy, Eq, Show)
-pub enum Page { Overview, Cpu, Memory, Gpu, Processes, Storage, Network, Sensors, Alerts, Settings }
+pub enum Page { Overview, Processes, Cpu, Memory, Gpu, Storage, Network, Sensors, Alerts, Settings }
 
-pub const PAGES: [Page; 10] = [.Overview, .Cpu, .Memory, .Gpu, .Processes, .Storage, .Network, .Sensors, .Alerts, .Settings]
+pub const PAGES: [Page; 10] = [.Overview, .Processes, .Cpu, .Memory, .Gpu, .Storage, .Network, .Sensors, .Alerts, .Settings]
 
 pub fn Page.title(p: Page) -> str {
     match p {
@@ -43,6 +43,8 @@ pub enum Msg {
     Unpoint
     Select { pid: u64, started: u64, name: str }
     Deselect
+    /// Show a process chosen elsewhere on the Processes page, ready to end.
+    Inspect { pid: u64, started: u64, name: str }
     /// Ask before sending a signal to the selected process.
     Ask { signal: syspulse.core.Signal }
     /// Send it; `main` does.
@@ -50,6 +52,7 @@ pub enum Msg {
     SetRule { kind: syspulse.core.AlertKind, rule: syspulse.core.AlertRule }
     SetNotify { on: bool }
     TestNotice
+    SetLight { on: bool }
 }
 
 /// The process the user chose on the Processes page.
@@ -82,6 +85,9 @@ priv fn Flow.push(mut f: Flow, into: Option<f64>, out: Option<f64>) { f.into.pus
 /// How busy one graphics card has been.
 pub struct GpuHistory { pub slot: str, pub busy: syspulse.core.History }
 
+/// How busy one logical CPU has been.
+pub struct CoreHistory { pub id: u64, pub busy: syspulse.core.History }
+
 pub struct State {
     pub host: syspulse.core.HostInfo
     pub latest: Option<syspulse.core.Snapshot> = .None
@@ -90,6 +96,7 @@ pub struct State {
     /// When each history entry was taken, in seconds on the monotonic clock.
     pub times: syspulse.core.History
     pub cpu: syspulse.core.History
+    pub cores: Vec<CoreHistory> = []
     pub memory: syspulse.core.History
     pub nets: Vec<Flow> = []
     /// All disks together.
@@ -98,6 +105,7 @@ pub struct State {
     /// The hottest sensor.
     pub heat: syspulse.core.History
     pub page: Page = .Overview
+    pub light: bool = false
     pub order: syspulse.core.SortOrder = syspulse.core.SortOrder {}
     pub query: str = ""
     pub interval_s: u64 = 2
@@ -141,13 +149,14 @@ pub fn State.restore(mut s: State, move from: syspulse.core.Settings) {
     s.order = syspulse.core.SortOrder { key: from.sort, descending: from.descending }
     s.picked = from.interface.clone()
     s.rules = from.alerts.clone()
+    s.light = from.light
 }
 
 /// The choices worth remembering.
 pub fn State.settings(s: State) -> syspulse.core.Settings {
     syspulse.core.Settings {
         interval_s: s.interval_s, sort: s.order.key, descending: s.order.descending
-        interface: s.picked.clone(), alerts: s.rules.clone()
+        interface: s.picked.clone(), alerts: s.rules.clone(), light: s.light
     }
 }
 
@@ -175,6 +184,7 @@ priv fn State.break_histories(mut s: State) {
     s.disks.push(.None, .None)
     for n in mut s.nets { n.push(.None, .None) }
     for g in mut s.gpus { g.busy.push(.None) }
+    for c in mut s.cores { c.busy.push(.None) }
 }
 
 /// The disks' rates added up. `.None` while no disk has one.
@@ -205,6 +215,18 @@ pub fn State.receive(mut s: State, move snap: syspulse.core.Snapshot) {
         s.nets = move kept
     } else {
         for n in mut s.nets { n.push(.None, .None) }
+    }
+    if snap.cpu is .Ok(cpu) {
+        let cores: Vec<CoreHistory> = []
+        for core in cpu.cores {
+            let entry = CoreHistory { id: core.id, busy: syspulse.core.History.new() }
+            for old in s.cores { if old.id == entry.id { entry = old.clone() } }
+            entry.busy.push(core.percent)
+            cores.push(move entry)
+        }
+        s.cores = move cores
+    } else {
+        for c in mut s.cores { c.busy.push(.None) }
     }
     let (read, written) = disk_totals(snap)
     s.disks.push(read, written)
@@ -300,6 +322,13 @@ pub fn update(mut s: State, move msg: Msg) {
         .Unpoint => s.pointer = .None
         .Select { pid, started, name } => s.target = .Some(Target { pid, started, name })
         .Deselect => s.target = .None
+        .Inspect { pid, started, name } => {
+            s.page = .Processes
+            s.pointer = .None
+            s.query = ""
+            s.target = .Some(Target { pid, started, name })
+        }
+        .SetLight { on } => s.light = on
         .Ask { signal } => if s.target is .Some(t) { s.target = .Some(Target { asking: .Some(signal), sent: .None, ..t.clone() }) }
         .SetRule { kind, rule } => s.rules.rules[kind.index()] = rule
         .SetNotify { on } => {

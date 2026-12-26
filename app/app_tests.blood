@@ -143,7 +143,7 @@ test "clicking and typing drive the process table" {
     let scene = ui.Scene.open<Msg>(4096, 1180.0, 760.0)
     let sh = ui.FakeShell {}
     let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
-    scene.input_with(mut s, .Activate { id: ui.key("root").child("sidebar").child("Processes").child("go") }, draw, on_test)
+    scene.input_with(mut s, .Activate { id: ui.key("root").child("sidebar").child("Processes") }, draw, on_test)
     assert s.page == .Processes
     let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
     let head = ui.key("root").child("main").child("processes").child("table").child("head")
@@ -184,19 +184,17 @@ test "pointing at a strip reads out that moment on every lane, and leaving puts 
     let scene = ui.Scene.open<Msg>(4096, 1180.0, 760.0)
     let sh = ui.FakeShell {}
     let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
-    assert !text_on(scene).contains("Down 2.0 KiB/s")
-    // Three quarters along 240 s is 60 s before the newest reading, which is number 60 of 2 s each.
-    let strip_x = SIDEBAR_W + PAGE_PAD + 176.0 + COLUMN_GAP
-    let strip_w = Columns.new(1180.0 - SIDEBAR_W - 2.0 * PAGE_PAD).strip
-    scene.input_with(mut s, .Move { x: strip_x + (strip_w - PEN_W) * 0.75, y: 200.0 }, draw, on_test)
+    // 60 readings of 2 s fill the strip, so three quarters along is 30 s before the newest one.
+    let (list_w, map_w) = overview_split(1180.0 - SIDEBAR_W - 2.0 * PAGE_PAD)
+    scene.input_with(mut s, .Move { x: SIDEBAR_W + PAGE_PAD + list_w + 32.0 + map_w * 0.75, y: 300.0 }, draw, on_test)
     assert s.pointer.is_some()
     let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
     let text = text_on(scene)
-    assert text.contains("30.0%") && text.contains("25.0%") && text.contains("Down 2.0 KiB/s") && text.contains("60 s ago")
+    assert text.contains("45.0%") && text.contains("25.0%") && text.contains("30 s ago")
     scene.input_with(mut s, .Move { x: 40.0, y: 600.0 }, draw, on_test)
     assert s.pointer.is_none()
     let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
-    assert text_on(scene).contains("4 min ago")
+    assert text_on(scene).contains("2 min ago")
 }
 
 test "pointing where nothing was recorded reads out nothing" {
@@ -354,7 +352,9 @@ test "the ui package's layout linter finds nothing to complain about on any page
     let s = State.new(host())
     for i in 1..200u64 { s.receive(reading(i, .Some(i.to_f64() / 10.0))) }
     let found = ""
-    for page in PAGES {
+    for i in 0..2 * PAGES.len() {
+        let page = PAGES[i / 2]
+        s.light = i % 2 == 1
         for (w, h) in [(1180.0f32, 760.0f32), (760.0, 480.0), (1920.0, 1080.0)] {
             s.page = page
             let scene = ui.Scene.open<Msg>(4096, w, h)
@@ -364,4 +364,104 @@ test "the ui package's layout linter finds nothing to complain about on any page
         }
     }
     assert found == ""
+}
+
+test "a strip starts short and grows to everything kept" {
+    let s = State.new(host())
+    for (upto, start) in [(10u64, "1 min ago"), (45, "2 min ago"), (100, "4 min ago")] {
+        for i in s.times.len() + 1..upto + 1 { s.receive(reading(i, .Some(5.0))) }
+        assert screen(s, 1180.0, 760.0).contains(start)
+    }
+}
+
+test "every logical CPU keeps its own past, and one that goes away is dropped" {
+    let s = State.new(host())
+    for i in 1..200u64 { s.receive(reading(i, .Some(50.0))) }
+    assert s.cores.len() == 2 && s.cores[1].busy.len() == syspulse.core.HISTORY_CAP
+    let fewer = reading(200, .Some(10.0))
+    fewer.cpu = .Ok(syspulse.core.CpuMetrics { percent: .Some(10.0), cores: [syspulse.core.CoreUse { id: 1, percent: .Some(10.0) }], mhz: .None })
+    s.receive(fewer)
+    assert s.cores.len() == 1 && s.cores[0].id == 1 && s.cores[0].busy.at(0) == .Some(50.0)
+    s.receive(failed(.Denied))
+    assert s.cores[0].busy.at(s.cores[0].busy.len() - 1) == .None
+}
+
+test "a computer with very many logical CPUs shares bands, and draws within the toolkit's limits" {
+    let s = State.new(host())
+    for i in 1..125u64 {
+        let snap = reading(i, .Some(50.0))
+        let cores: Vec<syspulse.core.CoreUse> = []
+        for c in 0..128u64 { cores.push(syspulse.core.CoreUse { id: c, percent: .Some(((c * 7 + i * 13) % 101).to_f64()) }) }
+        snap.cpu = .Ok(syspulse.core.CpuMetrics { percent: .Some(50.0), cores, mhz: .None })
+        s.receive(snap)
+    }
+    let (rows, each) = bands(s)
+    assert rows.len() == 32 && each == 4
+    for page in [Page.Overview, .Cpu] {
+        s.page = page
+        let scene = ui.Scene.open<Msg>(4096, 1180.0, 760.0)
+        let sh = ui.FakeShell {}
+        let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+        for f in ui.lint_layout(scene, ui.LayoutLintConfig {}) { assert f.detail == "" }
+    }
+}
+
+test "heat runs from idle to busy in both themes" {
+    for p in [Palette.dark(), Palette.light()] {
+        assert p.heat_at(heat_step(0.0)) == rgb(p.heat[0]) && p.heat_at(heat_step(100.0)) == rgb(p.heat[4])
+        assert p.heat_at(HEAT_STEPS + 9) == rgb(p.heat[4])
+    }
+    assert heat_step(2.0) == 0 && heat_step(3.0) == 1 && heat_step(250.0) == HEAT_STEPS
+}
+
+test "Overview says what is slowing the computer down" {
+    let s = State.new(host())
+    s.receive(reading(1, .Some(20.0)))
+    assert verdict(s, reading(1, .Some(20.0))).lead == "Nothing is slowing this computer down"
+    for i in 2..8u64 { s.receive(reading(i, .Some(97.0))) }
+    let found = verdict(s, reading(8, .Some(97.0)))
+    assert found.lead == "The CPU is busy" && found.detail.contains("averaged 97%") && found.detail.contains("firefox") && found.level == .Critical
+    // One quiet reading in between doesn't change the answer.
+    let calm = State.new(host())
+    let full = reading(1, .Some(5.0))
+    full.memory = .Ok(syspulse.core.MemoryMetrics { total: 16 * GIB, available: GIB, used: 15 * GIB, free: GIB, cached: 0, swap_total: 0, swap_used: 0, estimated: false })
+    calm.receive(full.clone())
+    assert verdict(calm, full).lead == "Memory is 94% full" && verdict(calm, full).detail.contains("firefox holds the most")
+    let waiting = reading(1, .Some(5.0))
+    waiting.disks = .Ok([syspulse.core.DiskActivity { name: "sda", model: .None, read_total: 1, written_total: 1, read_rate: .Some(1.0), write_rate: .Some(1.0), busy: .Some(96.0) }])
+    assert verdict(calm, waiting).lead == "The disk sda is busy 96% of the time"
+    let hog = reading(1, .Some(50.0))
+    hog.processes = .Ok(syspulse.core.ProcessList { items: [proc(9, "make", 99.0, 80)], unreadable: 0 })
+    assert verdict(calm, hog).lead == "make keeps a whole logical CPU busy"
+    assert verdict(State.new(host()), failed(.Denied)).lead == "Some figures couldn't be read"
+}
+
+test "choosing a busy program on Overview opens it ready to end, but doesn't end it" {
+    let s = State.new(host())
+    s.receive(reading(1, .Some(5.0)))
+    s.query = "kitty"
+    let scene = ui.Scene.open<Msg>(4096, 1180.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let row = ui.key("root").child("main").child("Overview").child("now").child("busiest").child("rows").index(0)
+    scene.input_with(mut s, .Activate { id: row }, draw, on_test)
+    assert s.page == .Processes && s.query == "" && s.target is .Some(t) && t.pid == 42 && t.asking.is_none() && t.sent.is_none()
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert text_on(scene).contains("Force stop")
+}
+
+test "the light theme is chosen in Settings, changes the colours and is remembered" {
+    let s = State.new(host())
+    s.page = .Settings
+    let scene = ui.Scene.open<Msg>(4096, 1180.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert !s.light
+    scene.input_with(mut s, .Activate { id: ui.key("root").child("main").child("Settings").child("theme").child("themes").child("light") }, draw, on_test)
+    assert s.light && syspulse.core.settings_text(s.settings()).contains("theme = light")
+    let next = State.new(host())
+    next.restore(syspulse.core.parse_settings(syspulse.core.settings_text(s.settings())))
+    assert next.light
+    next.restore(syspulse.core.parse_settings("theme = plaid\n"))
+    assert !next.light
 }

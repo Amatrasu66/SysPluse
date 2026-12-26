@@ -1,46 +1,98 @@
 /// Colours, type and the small pieces every page is built from.
 namespace syspulse.app
 
-priv fn rgb(hex: u32) -> ui.Color {
-    ui.Color.srgb((hex >> 16 & 0xFF).to_u8(), (hex >> 8 & 0xFF).to_u8(), (hex & 0xFF).to_u8(), 1.0)
+priv fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+/// One theme's colours. Surfaces stay grey so that heat is the only colour that stands out.
+pub struct Palette {
+    /// What pages sit on.
+    pub panel: ui.Color
+    pub sidebar: ui.Color
+    /// Areas that hold live data: heat maps, strips, tables, bar tracks.
+    pub well: ui.Color
+    pub raised: ui.Color
+    /// Under the pointer. Fainter than `raised`, so it never looks chosen.
+    pub hover: ui.Color
+    pub text: ui.Color
+    pub secondary: ui.Color
+    pub muted: ui.Color
+    /// Hairlines and the rules on a well.
+    pub ruling: ui.Color
+    pub outline: ui.Color
+    /// Amber from the heat scale. Only for the trace a page is about.
+    pub accent: ui.Color
+    /// The area under that trace.
+    pub glow: ui.Color
+    /// The area under a quiet trace.
+    pub shade: ui.Color
+    pub good: ui.Color
+    pub warn: ui.Color
+    pub bad: ui.Color
+    /// From idle to flat out, evenly spaced.
+    pub heat: [u32; 5]
 }
 
-/// The instrument's face, which pages sit on directly.
-pub fn panel() -> ui.Color { rgb(0x202223) }
-pub fn sidebar_bg() -> ui.Color { rgb(0x191B1C) }
-/// Recessed areas that hold live data: chart strips, tables, bar tracks.
-pub fn well() -> ui.Color { rgb(0x121414) }
-pub fn raised() -> ui.Color { rgb(0x2E3132) }
-pub fn text() -> ui.Color { rgb(0xECEEEC) }
-pub fn secondary() -> ui.Color { rgb(0xAEB3B1) }
-pub fn muted() -> ui.Color { rgb(0x8F9593) }
-/// Rules on a well.
-pub fn ruling() -> ui.Color { rgb(0x272A2A) }
-pub fn outline() -> ui.Color { rgb(0x4A4F4E) }
-/// The blue-green of a fluorescent display tube. Only for the trace that matters most and "Live".
-pub fn accent() -> ui.Color { rgb(0x5FD4C4) }
-pub fn warn() -> ui.Color { rgb(0xE5B454) }
-pub fn bad() -> ui.Color { rgb(0xF0727A) }
+pub fn Palette.dark() -> Palette {
+    Palette {
+        panel: rgb(0x161617), sidebar: rgb(0x101011), well: rgb(0x1D1D1F), raised: rgb(0x303034), hover: rgb(0x232326)
+        text: rgb(0xEDEDED), secondary: rgb(0xAAAAAF), muted: rgb(0x8C8C92), ruling: rgb(0x2A2A2D), outline: rgb(0x46464B)
+        accent: rgb(0xF2A33A), glow: rgb(0x4A331A), shade: rgb(0x333337)
+        good: rgb(0x57B88A), warn: rgb(0xF0803C), bad: rgb(0xF2646B)
+        heat: [0x26262A, 0x54301C, 0x9C4A18, 0xE8902C, 0xFFD88A]
+    }
+}
 
-pub const SIDEBAR_W: f32 = 232.0
-pub const PAGE_PAD: f32 = 28.0
+pub fn Palette.light() -> Palette {
+    Palette {
+        panel: rgb(0xF6F6F7), sidebar: rgb(0xEBEBED), well: rgb(0xFFFFFF), raised: rgb(0xD9D9DE), hover: rgb(0xE6E6E9)
+        text: rgb(0x1B1B1D), secondary: rgb(0x515156), muted: rgb(0x68686E), ruling: rgb(0xE4E4E7), outline: rgb(0xBDBDC3)
+        accent: rgb(0xB35A00), glow: rgb(0xFBE3C2), shade: rgb(0xE6E6EA)
+        good: rgb(0x1B7F4F), warn: rgb(0xB04A0C), bad: rgb(0xC0242E)
+        heat: [0xEDEDF0, 0xFBDDB0, 0xF5B04E, 0xC9540F, 0x7A1F0A]
+    }
+}
+
+/// Heat is shown in this many steps, so neighbouring readings that hardly differ look the same.
+pub const HEAT_STEPS: u64 = 20
+
+pub fn heat_step(percent: f64) -> u64 { (percent.clamp(0.0, 100.0) / 100.0 * HEAT_STEPS.to_f64() + 0.5).to_u64() }
+
+pub fn Palette.heat_at(p: Palette, step: u64) -> ui.Color {
+    let along = std.num.min(step, HEAT_STEPS).to_f32() / HEAT_STEPS.to_f32() * 4.0
+    let low = std.num.min(along.to_u64(), 3)
+    let part = along - low.to_f32()
+    let mixed: u32 = 0
+    for shift in [16u32, 8, 0] {
+        let from = (p.heat[low] >> shift & 0xFF).to_f32()
+        let to = (p.heat[low + 1] >> shift & 0xFF).to_f32()
+        mixed = mixed | (from + (to - from) * part + 0.5).to_u32() << shift
+    }
+    rgb(mixed)
+}
+
+pub const SIDEBAR_W: f32 = 240.0
+pub const PAGE_PAD: f32 = 24.0
 
 /// The slot `main` loads B612 into. Its digits share one width, so columns of figures line up.
 /// The toolkit draws the system's sans-serif when the slot is empty.
 pub const FACE: u8 = ui.FACE_USER
 
 pub const SMALL_PT: f32 = 13.0
-pub const BODY_PT: f32 = 14.5
-const HEADING_PT: f32 = 17.0
-const TITLE_PT: f32 = 24.0
+pub const BODY_PT: f32 = 14.0
+const HEADING_PT: f32 = 16.0
+const TITLE_PT: f32 = 20.0
+const LEAD_PT: f32 = 26.0
 const FIGURE_PT: f32 = 30.0
 
-/// Interned text styles, valid for the frame that made them.
-@derive(Copy)
+/// The theme and interned text styles, valid for the frame that made them.
 pub struct Look {
+    pub ink: Palette
     pub title: ui.StyleId
+    /// The one sentence Overview opens with.
+    pub lead: ui.StyleId
     pub heading: ui.StyleId
     pub figure: ui.StyleId
+    pub figure_right: ui.StyleId
     pub rate: ui.StyleId
     pub body: ui.StyleId
     pub dim: ui.StyleId
@@ -55,19 +107,23 @@ priv fn ink(mut v: ui.View<Msg>, pt: f32, align: ui.TextAlign, color: ui.Color) 
     v.style(ui.Style { font: ui.Font.aligned(pt, FACE, align), color: .Some(color) })
 }
 
-pub fn Look.new(mut v: ui.View<Msg>) -> Look {
+pub fn Look.new(mut v: ui.View<Msg>, light: bool) -> Look {
+    let p = if light { Palette.light() } else { Palette.dark() }
     Look {
-        title: ink(mut v, TITLE_PT, .Left, text())
-        heading: ink(mut v, HEADING_PT, .Left, text())
-        figure: ink(mut v, FIGURE_PT, .Left, text())
-        rate: ink(mut v, 21.0, .Left, text())
-        body: ink(mut v, BODY_PT, .Left, text())
-        dim: ink(mut v, BODY_PT, .Left, secondary())
-        small: ink(mut v, SMALL_PT, .Left, secondary())
-        small_center: ink(mut v, SMALL_PT, .Center, secondary())
-        small_right: ink(mut v, SMALL_PT, .Right, secondary())
-        num: ink(mut v, BODY_PT, .Right, text())
-        num_dim: ink(mut v, BODY_PT, .Right, secondary())
+        title: ink(mut v, TITLE_PT, .Left, p.text)
+        lead: ink(mut v, LEAD_PT, .Left, p.text)
+        heading: ink(mut v, HEADING_PT, .Left, p.text)
+        figure: ink(mut v, FIGURE_PT, .Left, p.text)
+        figure_right: ink(mut v, FIGURE_PT, .Right, p.text)
+        rate: ink(mut v, TITLE_PT, .Left, p.text)
+        body: ink(mut v, BODY_PT, .Left, p.text)
+        dim: ink(mut v, BODY_PT, .Left, p.secondary)
+        small: ink(mut v, SMALL_PT, .Left, p.secondary)
+        small_center: ink(mut v, SMALL_PT, .Center, p.secondary)
+        small_right: ink(mut v, SMALL_PT, .Right, p.secondary)
+        num: ink(mut v, BODY_PT, .Right, p.text)
+        num_dim: ink(mut v, BODY_PT, .Right, p.secondary)
+        ink: move p
     }
 }
 
@@ -111,22 +167,31 @@ pub fn tag(mut v: ui.View<Msg>, key: str, label: str, color: ui.Color, look: Loo
     }
 }
 
+pub fn level_color(l: Level, look: Look) -> ui.Color {
+    match l { .Normal => look.ink.secondary, .High => look.ink.warn, .Critical => look.ink.bad }
+}
+
 pub fn level_tag(mut v: ui.View<Msg>, l: Level, look: Look) {
     match l {
         .Normal => {}
-        .High => tag(mut v, "level", "High", warn(), look)
-        .Critical => tag(mut v, "level", "Critical", bad(), look)
+        .High => tag(mut v, "level", "High", look.ink.warn, look)
+        .Critical => tag(mut v, "level", "Critical", look.ink.bad, look)
     }
 }
 
-/// The recessed strip traces are drawn on, rounded as one piece however many lanes it holds. The
-/// pointer reads every lane at once, since they share a clock.
-pub fn strip_well(mut v: ui.View<Msg>, w: f32, body: |mut ui.View<Msg>| -> ()) {
-    let st = v.style(ui.Style { bg: .Some(well()), radius: 4.0, clip_children: true })
+/// The surface live data is drawn on, rounded as one piece however many lanes it holds. The pointer
+/// reads every lane at once, since they share a clock.
+pub fn strip_well(mut v: ui.View<Msg>, look: Look, w: f32, body: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(ui.Style { bg: .Some(look.ink.well), radius: 6.0, clip_children: true })
     v.col("strips", ui.Box { w: .Fixed(w), style: st }) { mut v => body(mut v) }
+    read_pointer(mut v, w)
+}
+
+/// Makes the box just closed, `w` wide, set the moment being read out.
+pub fn read_pointer(mut v: ui.View<Msg>, w: f32) {
     v.on_input { move e =>
         match e.kind {
-            .Move => .Send(.Point { along: (e.x / (w - PEN_W)).clamp(0.0, 1.0).to_f64() })
+            .Move => .Send(.Point { along: (e.x / w).clamp(0.0, 1.0).to_f64() })
             .Leave => .Send(.Unpoint)
             _ => .Pass
         }
@@ -134,14 +199,30 @@ pub fn strip_well(mut v: ui.View<Msg>, w: f32, body: |mut ui.View<Msg>| -> ()) {
 }
 
 /// A usage bar. `percent` of `.None` draws the empty track.
-pub fn bar(mut v: ui.View<Msg>, key: str, width: f32, percent: Option<f64>, l: Level) {
-    let color = match l { .Normal => secondary(), .High => warn(), .Critical => bad() }
-    let track = v.style(ui.Style { bg: .Some(well()), radius: 3.0, clip_children: true })
-    let fill = v.style(ui.Style { bg: .Some(color) })
-    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(12.0), style: track }) { mut v =>
+pub fn bar(mut v: ui.View<Msg>, look: Look, key: str, width: f32, percent: Option<f64>, l: Level) {
+    let track = v.style(ui.Style { bg: .Some(look.ink.shade), radius: 4.0, clip_children: true })
+    let fill = v.style(ui.Style { bg: .Some(level_color(l, look)) })
+    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(8.0), style: track }) { mut v =>
         if percent is .Some(p) {
             let w = width * (p / 100.0).clamp(0.0, 1.0).to_f32()
             if w > 0.5 { v.rect("fill", ui.Box { w: .Fixed(w), h: .Fill, style: fill }) }
+        }
+    }
+}
+
+/// A percentage on its own heat, for tables. Below the first step it's plain text.
+pub fn heat_chip(mut v: ui.View<Msg>, key: str, percent: Option<f64>, w: f32, look: Look) {
+    let step = heat_step(percent ?? 0.0)
+    let bg = if step == 0 { ui.Color.clear() } else { look.ink.heat_at(step) }
+    // Whichever of near-black and white stands out more on it.
+    let light = 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b
+    let color = if step == 0 { look.ink.text } else if light > 0.18 { rgb(0x0E0E0F) } else { rgb(0xFFFFFF) }
+    let st = v.style(ui.Style { bg: .Some(bg), radius: 4.0 })
+    let words = v.style(ui.Style { font: ui.Font.aligned(BODY_PT, FACE, .Right), color: .Some(color) })
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(24.0) }) { mut v =>
+        v.rect("heat", ui.Box { w: .Fill, h: .Fill, style: st })
+        v.row("over", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            v.text_box("value", syspulse.core.percent_text(percent), .Fill, .Hug, words)
         }
     }
 }
@@ -160,7 +241,7 @@ pub fn section(mut v: ui.View<Msg>, key: str, w: f32, title: str, look: Look, bo
 /// A label with its value beside it.
 pub fn fact(mut v: ui.View<Msg>, key: str, label: str, value: str, look: Look) {
     v.row(key, ui.Box { gap: 16.0, align: .Center, min_h: 28.0 }) { mut v =>
-        v.text_box("label", label, .Fixed(208.0), .Hug, look.dim)
+        v.text_box("label", label, .Fixed(176.0), .Hug, look.dim)
         v.text_box("value", value, .Fill, .Hug, look.body)
     }
 }
@@ -168,24 +249,34 @@ pub fn fact(mut v: ui.View<Msg>, key: str, label: str, value: str, look: Look) {
 /// What a page shows in place of figures it couldn't read.
 pub fn problem(mut v: ui.View<Msg>, what: str, e: syspulse.core.CollectError, look: Look) {
     v.col("problem", ui.Box { gap: 8.0 }) { mut v =>
-        tag(mut v, "tag", e.label(), warn(), look)
-        v.text("why", what, look.dim)
+        tag(mut v, "tag", e.label(), look.ink.warn, look)
+        v.text_box("why", what, .Fill, .Hug, look.dim)
     }
 }
 
 /// A button; `on` marks the chosen one of a group.
-pub fn choice(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) {
+pub fn choice(mut v: ui.View<Msg>, look: Look, key: str, label: str, on: bool, move msg: Msg) {
     let st = v.style(ui.Style {
-        bg: .Some(if on { raised() } else { panel() })
-        hover_bg: .Some(raised())
+        bg: .Some(if on { look.ink.raised } else { look.ink.panel })
+        hover_bg: .Some(if on { look.ink.raised } else { look.ink.hover })
         border_w: 1.0
-        border: .Some(if on { secondary() } else { outline() })
-        radius: 6.0
+        border: .Some(if on { look.ink.muted } else { look.ink.outline })
+        radius: 8.0
         pad: ui.Insets.xy(16.0, 8.0)
-        color: .Some(if on { text() } else { secondary() })
-        hover_color: .Some(text())
+        color: .Some(if on { look.ink.text } else { look.ink.secondary })
+        hover_color: .Some(look.ink.text)
         font: ui.Font.aligned(BODY_PT, FACE, .Center)
+        focus_for: v.scope_id().child(key)
     })
     v.button_box(key, label, .Hug, .Fixed(36.0), st, move msg)
     v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+/// The one button that carries out what was asked, solid so it can't be mistaken for the others.
+pub fn act(mut v: ui.View<Msg>, look: Look, key: str, label: str, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(look.ink.text), hover_bg: .Some(look.ink.secondary), radius: 8.0, pad: ui.Insets.xy(16.0, 8.0)
+        color: .Some(look.ink.panel), font: ui.Font.aligned(BODY_PT, FACE, .Center), focus_for: v.scope_id().child(key)
+    })
+    v.button_box(key, label, .Hug, .Fixed(36.0), st, move msg)
 }

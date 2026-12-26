@@ -11,10 +11,10 @@ priv fn rule_label(k: syspulse.core.AlertKind) -> (str, str) {
 }
 
 /// One small button of the limit stepper, dimmed at the end of the range.
-priv fn step(mut v: ui.View<Msg>, key: str, sign: str, live: bool, move msg: Msg) {
+priv fn step(mut v: ui.View<Msg>, look: Look, key: str, sign: str, live: bool, move msg: Msg) {
     let st = v.style(ui.Style {
-        bg: .Some(panel()), hover_bg: .Some(raised()), border_w: 1.0, border: .Some(if live { outline() } else { ruling() }), radius: 6.0
-        color: .Some(if live { text() } else { outline() }), font: ui.Font.aligned(BODY_PT, FACE, .Center)
+        bg: .Some(look.ink.panel), hover_bg: .Some(look.ink.hover), border_w: 1.0, border: .Some(if live { look.ink.outline } else { look.ink.ruling }), radius: 8.0
+        color: .Some(if live { look.ink.text } else { look.ink.outline }), font: ui.Font.aligned(BODY_PT, FACE, .Center), focus_for: v.scope_id().child(key)
     })
     v.button_box(key, sign, .Fixed(36.0), .Fixed(36.0), st, move msg)
 }
@@ -35,14 +35,14 @@ priv fn rule_row(mut v: ui.View<Msg>, k: syspulse.core.AlertKind, r: syspulse.co
         }
         v.row("limit", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
             let (down, up) = steps(r.limit, k.bounds())
-            step(mut v, "less", "−", r.limit > low, .SetRule { kind: k, rule: syspulse.core.AlertRule { limit: down, on: r.on } })
+            step(mut v, look, "less", "−", r.limit > low, .SetRule { kind: k, rule: syspulse.core.AlertRule { limit: down, on: r.on } })
             let value = if k == .Temperature { "${r.limit} °C" } else { "${r.limit}%" }
-            let st = v.style(ui.Style { font: ui.Font.aligned(BODY_PT, FACE, .Center), color: .Some(if r.on { text() } else { secondary() }) })
+            let st = v.style(ui.Style { font: ui.Font.aligned(BODY_PT, FACE, .Center), color: .Some(if r.on { look.ink.text } else { look.ink.secondary }) })
             v.text_box("value", value, .Fixed(64.0), .Hug, st)
-            step(mut v, "more", "+", r.limit < high, .SetRule { kind: k, rule: syspulse.core.AlertRule { limit: up, on: r.on } })
+            step(mut v, look, "more", "+", r.limit < high, .SetRule { kind: k, rule: syspulse.core.AlertRule { limit: up, on: r.on } })
         }
         v.row("switch", ui.Box { w: .Fixed(64.0), justify: .End }) { mut v =>
-            choice(mut v, "on", if r.on { "On" } else { "Off" }, r.on, .SetRule { kind: k, rule: syspulse.core.AlertRule { limit: r.limit, on: !r.on } })
+            choice(mut v, look, "on", if r.on { "On" } else { "Off" }, r.on, .SetRule { kind: k, rule: syspulse.core.AlertRule { limit: r.limit, on: !r.on } })
         }
     }
 }
@@ -56,14 +56,14 @@ priv fn delivery(s: State) -> str {
 
 pub fn alerts_page(mut v: ui.View<Msg>, s: State, w: f32, look: Look) {
     section(mut v, "rules", w, "Tell me about", look) { mut v =>
-        v.col("rows", ui.Box { w: .Fixed(std.num.min(w, 640.0)) }) { mut v =>
+        v.col("rows", ui.Box { w: .Fixed(std.num.min(w, 560.0)) }) { mut v =>
             for k in syspulse.core.ALERT_KINDS { rule_row(mut v, k, s.rules.rules[k.index()], look) }
         }
     }
     section(mut v, "desktop", w, "Desktop notifications", look) { mut v =>
         v.row("send", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            choice(mut v, "on", if s.rules.notify { "On" } else { "Off" }, s.rules.notify, .SetNotify { on: !s.rules.notify })
-            choice(mut v, "test", "Send a test", false, .TestNotice)
+            choice(mut v, look, "on", if s.rules.notify { "On" } else { "Off" }, s.rules.notify, .SetNotify { on: !s.rules.notify })
+            choice(mut v, look, "test", "Send a test", false, .TestNotice)
         }
         v.text_box("how", delivery(s), .Fill, .Hug, look.dim)
     }

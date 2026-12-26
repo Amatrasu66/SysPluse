@@ -1,0 +1,59 @@
+/// The sentence Overview opens with: what is slowing this computer down, if anything is.
+namespace syspulse.app
+
+pub struct Verdict { pub lead: str, pub detail: str, pub level: Level = .Normal }
+
+/// Readings averaged before calling the CPU busy, so one spike doesn't change the sentence.
+priv const SETTLED: u64 = 4
+
+/// The mean of the last few readings of `h`.
+priv fn recent(h: syspulse.core.History) -> Option<f64> {
+    let sum = 0.0
+    let n: u64 = 0
+    for i in (h.len() - std.num.min(h.len(), SETTLED))..h.len() { if h.at(i) is .Some(x) { sum += x; n += 1 } }
+    if n == 0 { .None } else { .Some(sum / n.to_f64()) }
+}
+
+priv fn first_by(snap: syspulse.core.Snapshot, key: syspulse.core.SortKey) -> Option<syspulse.core.ProcessInfo> {
+    let .Ok(list) = snap.processes else { return .None }
+    let order = syspulse.core.select(list.items, "", syspulse.core.SortOrder { key, descending: true })
+    if order.is_empty() { .None } else { .Some(list.items[order[0]].clone()) }
+}
+
+priv fn heaviest(snap: syspulse.core.Snapshot, key: syspulse.core.SortKey) -> str {
+    let .Some(p) = first_by(snap, key) else { return "The process list couldn't be read" }
+    if key == .Memory { return "${p.name} holds the most, ${syspulse.core.bytes_text(p.memory)}" }
+    let .Some(percent) = p.cpu else { return "Measuring which process uses the most" }
+    "${p.name} uses the most, ${syspulse.core.decimal(percent / 100.0, 1)} logical CPUs"
+}
+
+/// Checks what slows a computer down, the most common cause first.
+pub fn verdict(s: State, snap: syspulse.core.Snapshot) -> Verdict {
+    let busy = recent(s.cpu)
+    if snap.cpu is .Ok(_) && busy is .Some(p) && p >= 85.0 {
+        return Verdict { lead: "The CPU is busy", detail: "It has averaged ${syspulse.core.decimal(p, 0)}% lately. ${heaviest(snap, .Cpu)}", level: if p >= 95.0 { .Critical } else { .High } }
+    }
+    let memory = memory_reading(snap)
+    if memory.level != .Normal && memory.percent is .Some(p) {
+        return Verdict { lead: "Memory is ${syspulse.core.decimal(p, 0)}% full", detail: heaviest(snap, .Memory), level: memory.level }
+    }
+    if snap.disks is .Ok(disks) {
+        for d in disks {
+            if d.busy is .Some(p) && p >= 80.0 {
+                return Verdict { lead: "The disk ${d.name} is busy ${syspulse.core.decimal(p, 0)}% of the time", detail: "Programs that open or save files may have to wait", level: .High }
+            }
+        }
+    }
+    if snap.sensors.hottest() is .Some(t) && heat_level(t) != .Normal {
+        return Verdict { lead: "Running hot, at ${syspulse.core.celsius_text(t.celsius)}", detail: "${t.label} is the hottest. A CPU slows itself down to cool off.", level: heat_level(t) }
+    }
+    if first_by(snap, .Cpu) is .Some(p) && p.cpu is .Some(percent) && percent >= 90.0 && snap.cpu is .Ok(c) && c.cores.len() > 1 {
+        return Verdict { lead: "${p.name} keeps a whole logical CPU busy", detail: "The other programs still have ${c.cores.len() - 1} to share" }
+    }
+    let .Ok(m) = snap.memory else { return Verdict { lead: "Some figures couldn't be read", detail: "The pages on the left say which" } }
+    let .Some(p) = busy else {
+        if snap.cpu is .Err(_) { return Verdict { lead: "Some figures couldn't be read", detail: "The pages on the left say which" } }
+        return Verdict { lead: "Taking the first measurements", detail: "" }
+    }
+    Verdict { lead: "Nothing is slowing this computer down", detail: "The CPU has averaged ${syspulse.core.decimal(p, 0)}% lately and ${syspulse.core.bytes_text(m.available)} of memory is available" }
+}

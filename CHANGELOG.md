@@ -2,6 +2,27 @@
 
 Newest first. Each version from 0.4.0 on has its own branch; see [Versions and branches](docs/development.md#versions-and-branches).
 
+## 0.4.0 (not merged yet)
+
+A redesign. Every page and feature from 0.3.0 is still there.
+
+### Added
+- A heat map on Overview and CPU: one band for each logical CPU, over time
+- A sentence on Overview that says what is slowing the computer down
+- Choosing a program on Overview opens it ready to end
+- A light theme, chosen in Settings and remembered
+- The programs holding the most memory, on Memory
+- Icons, a Hardware group and the network speed in the sidebar
+- A ring around the control the keyboard is on
+
+### Changed
+- Amber on graphite instead of blue-green, and heat colours behind busy CPU figures in tables
+- Pointing at a graph changes the figures beside it instead of covering the graph
+- Graphs start short and grow, so the first minutes fill them
+- The breakdown of memory moved from Overview to the top of Memory
+- The GPU page says why there is no figure instead of drawing an empty graph
+- Drawing uses a little more CPU, about 9% of one logical CPU at 1-second refresh with a software graphics driver, up from 6.5%
+
 ## 0.3.0 (not merged yet)
 
 ### Added

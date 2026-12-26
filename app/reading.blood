@@ -83,7 +83,8 @@ pub fn sidebar_figure(p: Page, s: State, snap: syspulse.core.Snapshot) -> str {
         .Memory => memory_reading(snap).value
         .Storage => storage_reading(snap).value
         .Processes => match snap.processes { .Ok(l) => "${l.items.len()}", .Err(_) => "—" }
-        .Overview | .Network | .Settings => ""
+        .Network => if s.interface() is .Some(i) { syspulse.core.rate_text(i.rx_rate) } else { "" }
+        .Overview | .Settings => ""
     }
 }
 

@@ -75,7 +75,7 @@ git switch -c version/0.4.0 origin/main
 4. Give it a line in `sidebar_figure` in `app/reading.blood`.
 5. Add what it should say to the page tests in `app/app_tests.blood`. They draw every page at three sizes and check its layout.
 
-The smallest window has room for ten pages in the sidebar. An eleventh needs a new arrangement.
+The smallest window has room for ten pages in the sidebar. An eleventh needs a new arrangement. Draw its icon in `app/icons.blood`.
 
 ### Add a setting
 

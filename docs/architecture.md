@@ -133,9 +133,11 @@ Alerts are listed in the window at once. Notifications are given to the worker a
 | `state` | Everything the window knows, and how messages change it |
 | `view` | Sidebar, header and choosing the page |
 | `reading` | What each source says in one line: its figure, context and warning level |
-| `strip` | Traces, the pen, the time axis, the pointer readout and shared column widths |
+| `verdict` | The sentence Overview opens with |
+| `strip` | Heat bands, traces, the time axis, the pointer readout and shared column widths |
+| `icons` | The sidebar's line icons |
 | `panels` | The large plot detail pages open with, pickers and program lists |
-| `theme` | Colours, type and small pieces |
+| `theme` | Both themes' colours, the heat scale, type and small pieces |
 | `overview`, `cpu`, `memory`, `gpu`, `processes`, `storage`, `network`, `sensors`, `alerts`, `settings` | One page each |
 
 `reading` is the only place that decides what counts as high or critical, so the sidebar, the overview and the detail pages can't disagree.
