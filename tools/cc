@@ -1,0 +1,6 @@
+#!/bin/sh
+# The C compiler Blood is pointed at through BLOOD_CC: Clang plus the wgpu-native from
+# tools/fetch-wgpu.sh. Set SYSPULSE_CLANG when Clang 19 or newer isn't the default `clang`.
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+wgpu="$root/.deps/wgpu-native-v29.0.1.1"
+exec "${SYSPULSE_CLANG:-clang}" -DUI_LINUX_HAS_WGPU=1 -I"$wgpu/include" -L"$wgpu/lib" -Wl,-rpath,"$wgpu/lib" "$@"

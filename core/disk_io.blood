@@ -1,0 +1,59 @@
+/// Disk activity from `/proc/diskstats`, and the rates between two samples of it.
+namespace syspulse.core
+
+/// The kernel counts 512-byte sectors whatever the disk's own sector size.
+priv const SECTOR: u64 = 512
+
+@derive(Eq, Show)
+pub struct DiskCounters {
+    pub name: str
+    pub read: u64
+    pub written: u64
+    /// Milliseconds with at least one request in flight.
+    pub busy_ms: u64
+}
+
+pub struct DiskActivity {
+    pub name: str
+    /// The model the drive reports, when it does.
+    pub model: Option<str>
+    pub read_total: u64
+    pub written_total: u64
+    /// Bytes per second. `.None` on the first sample or after a counter reset.
+    pub read_rate: Option<f64>
+    pub write_rate: Option<f64>
+    /// Share of the time the disk had work to do.
+    pub busy: Option<f64>
+}
+
+pub fn parse_diskstats(text: str) -> Vec<DiskCounters> fails { CollectError } {
+    let out: Vec<DiskCounters> = []
+    for line in std.text.lines_views(text) {
+        let f = std.text.words_views(line)
+        if f.is_empty() { continue }
+        if f.len() < 13 { fail CollectError.Parse }
+        out.push(DiskCounters {
+            name: f[2].to_owned()
+            read: number(f[5])?.wrapping_mul(SECTOR)
+            written: number(f[9])?.wrapping_mul(SECTOR)
+            busy_ms: number(f[12])?
+        })
+    }
+    out
+}
+
+pub fn disk_activity(before: Vec<DiskCounters>, now: DiskCounters, elapsed_ns: u64, move model: Option<str>) -> DiskActivity {
+    let out = DiskActivity {
+        name: now.name.clone(), model, read_total: now.read, written_total: now.written
+        read_rate: .None, write_rate: .None, busy: .None
+    }
+    for old in before {
+        if old.name != now.name || now.read < old.read || now.written < old.written { continue }
+        out.read_rate = rate(old.read, now.read, elapsed_ns)
+        out.write_rate = rate(old.written, now.written, elapsed_ns)
+        if elapsed_ns > 0 && now.busy_ms >= old.busy_ms {
+            out.busy = .Some(std.num.min((now.busy_ms - old.busy_ms).to_f64() * 1.0e8 / elapsed_ns.to_f64(), 100.0))
+        }
+    }
+    out
+}

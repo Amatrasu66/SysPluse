@@ -1,0 +1,8 @@
+/// `syspulse-probe`: prints two refreshes of the data engine to the terminal, for checking figures
+/// against `free`, `df`, `ps` and friends without a window.
+Package {
+    name: "syspulse.probe"
+    entry: "syspulse.probe.main"
+    caps: [.Fs, .Clock, .Stdio]
+    deps: [Dep { name: "syspulse.core", caps: [.Fs, .Clock], allow_ffi: true }]
+}

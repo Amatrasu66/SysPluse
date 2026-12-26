@@ -1,0 +1,78 @@
+/// Interface counters from `/proc/net/dev`, and the rates between two samples of them.
+namespace syspulse.core
+
+@derive(Eq, Show)
+pub struct NetCounters {
+    pub name: str
+    pub rx: u64
+    pub tx: u64
+}
+
+pub struct InterfaceMetrics {
+    pub name: str
+    pub rx_total: u64
+    pub tx_total: u64
+    /// Bytes per second. `.None` on the first sample or after a counter reset.
+    pub rx_rate: Option<f64>
+    pub tx_rate: Option<f64>
+    /// `operstate` from sysfs, such as `up` or `down`.
+    pub state: str
+}
+
+pub struct NetworkMetrics {
+    /// Loopback is left out.
+    pub interfaces: Vec<InterfaceMetrics>
+    /// The interface holding the IPv4 default route, when there is one.
+    pub primary: Option<str>
+}
+
+pub fn parse_net_dev(text: str) -> Vec<NetCounters> fails { CollectError } {
+    let out: Vec<NetCounters> = []
+    let seen_header = false
+    for line in std.text.lines_views(text) {
+        if line.contains("|") { seen_header = true; continue }
+        if line.trim_view().is_empty() { continue }
+        // The first counter can touch the colon: `eth0:123`.
+        let at = line.find(":") catch { NotFound { .. } => fail CollectError.Parse }
+        let fields = std.text.words_views(line[(at + 1)..])
+        out.push(NetCounters { name: line[..at].trim(), rx: number_at(fields, 0)?, tx: number_at(fields, 8)? })
+    }
+    if !seen_header { fail CollectError.Parse }
+    out
+}
+
+/// Bytes per second over `elapsed_ns`. A counter that went down was reset, so there's no rate.
+pub fn rate(before: u64, after: u64, elapsed_ns: u64) -> Option<f64> {
+    if elapsed_ns == 0 || after < before { return .None }
+    .Some((after - before).to_f64() * 1_000_000_000.0 / elapsed_ns.to_f64())
+}
+
+pub fn interface_metrics(before: Vec<NetCounters>, now: NetCounters, elapsed_ns: u64, move state: str) -> InterfaceMetrics {
+    let rx_rate: Option<f64> = .None
+    let tx_rate: Option<f64> = .None
+    for old in before {
+        if old.name != now.name { continue }
+        // Either counter going back means the device was re-created: both rates are void.
+        if now.rx >= old.rx && now.tx >= old.tx {
+            rx_rate = rate(old.rx, now.rx, elapsed_ns)
+            tx_rate = rate(old.tx, now.tx, elapsed_ns)
+        }
+    }
+    InterfaceMetrics { name: now.name.clone(), rx_total: now.rx, tx_total: now.tx, rx_rate, tx_rate, state }
+}
+
+/// The interface of the lowest-metric default route in `/proc/net/route`.
+pub fn parse_default_route(text: str) -> Option<str> {
+    let best: Option<str> = .None
+    let best_metric = std.u64.MAX
+    for line in std.text.lines_views(text) {
+        let f = std.text.words_views(line)
+        if f.len() < 8 || f[1] != "00000000" || f[7] != "00000000" { continue }
+        let metric = std.num.parse_u64(f[6]) ?? std.u64.MAX
+        if best.is_none() || metric < best_metric {
+            best = .Some(f[0].to_owned())
+            best_metric = metric
+        }
+    }
+    best
+}

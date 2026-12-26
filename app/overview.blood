@@ -1,0 +1,130 @@
+namespace syspulse.app
+
+const MEMORY_H: f32 = 64.0
+const NETWORK_H: f32 = 88.0
+const CPU_H: f32 = 208.0
+const LANE_GAP: f32 = 2.0
+/// A process row and the gap under it.
+const PROCESS_ROW: f32 = 28.0
+
+priv fn name_cell(mut v: ui.View<Msg>, key: str, h: f32, name: str, context: str, look: Look) {
+    v.col(key, ui.Box { h: .Fixed(h), gap: 4.0, justify: .Center }) { mut v =>
+        v.text("name", name, look.body)
+        v.text_box("context", context, .Fill, .Hug, look.small)
+    }
+}
+
+priv fn figure_cell(mut v: ui.View<Msg>, key: str, h: f32, r: Reading, look: Look) {
+    v.col(key, ui.Box { h: .Fixed(h), gap: 4.0, justify: .Center }) { mut v =>
+        v.text("value", r.value, look.figure)
+        level_tag(mut v, r.level, look)
+    }
+}
+
+priv fn rate_line(mut v: ui.View<Msg>, key: str, label: str, rate: Option<f64>, look: Look) {
+    v.row(key, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        v.text_box("label", label, .Fixed(44.0), .Hug, look.small)
+        v.text_box("rate", syspulse.core.rate_text(rate), .Fill, .Hug, look.body)
+    }
+}
+
+/// CPU, memory and network as pens on one strip, so what happened together lines up.
+priv fn recorder(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, at: Columns, cpu_h: f32, look: Look) {
+    let cpu = cpu_reading(snap)
+    let memory = memory_reading(snap)
+    let net = s.interface()
+    let net_context = if net is .Some(i) { "${i.name}, ${i.state}" } else {
+        match snap.network { .Ok(_) => "No interfaces besides loopback", .Err(e) => e.label() }
+    }
+    v.row("recorder", ui.Box { gap: COLUMN_GAP }) { mut v =>
+        v.col("names", ui.Box { w: .Fixed(at.name), gap: LANE_GAP }) { mut v =>
+            name_cell(mut v, "cpu", cpu_h, "CPU", cpu.context, look)
+            name_cell(mut v, "memory", MEMORY_H, "Memory", memory.context, look)
+            name_cell(mut v, "network", NETWORK_H, "Network", net_context, look)
+        }
+        let edge = v.style(ui.Style { bg: .Some(panel()) })
+        strip_well(mut v, at.strip) { mut v =>
+            level_strip(mut v, "cpu", s, s.cpu, .Percent, ui.Size { w: at.strip, h: cpu_h }, true)
+            v.rect("edge1", ui.Box { h: .Fixed(LANE_GAP), style: edge })
+            level_strip(mut v, "memory", s, s.memory, .Percent, ui.Size { w: at.strip, h: MEMORY_H }, false)
+            v.rect("edge2", ui.Box { h: .Fixed(LANE_GAP), style: edge })
+            flow_strip(mut v, "network", s, s.shown_traffic(), "Down", "Up", ui.Size { w: at.strip, h: NETWORK_H }, false)
+        }
+        v.col("figures", ui.Box { w: .Fixed(at.figure), gap: LANE_GAP }) { mut v =>
+            figure_cell(mut v, "cpu", cpu_h, cpu, look)
+            figure_cell(mut v, "memory", MEMORY_H, memory, look)
+            v.col("network", ui.Box { h: .Fixed(NETWORK_H), justify: .SpaceEvenly }) { mut v =>
+                rate_line(mut v, "down", "Down", if net is .Some(i) { i.rx_rate } else { .None }, look)
+                rate_line(mut v, "up", "Up", if net is .Some(i) { i.tx_rate } else { .None }, look)
+            }
+        }
+    }
+}
+
+priv fn storage_row(mut v: ui.View<Msg>, snap: syspulse.core.Snapshot, at: Columns, look: Look) {
+    let r = storage_reading(snap)
+    v.row("storage", ui.Box { gap: COLUMN_GAP, align: .Center }) { mut v =>
+        v.col("names", ui.Box { w: .Fixed(at.name) }) { mut v => name_cell(mut v, "storage", 48.0, "Storage", r.context, look) }
+        bar(mut v, "bar", at.strip, r.percent, r.level)
+        v.col("figures", ui.Box { w: .Fixed(at.figure) }) { mut v => figure_cell(mut v, "storage", 48.0, r, look) }
+    }
+}
+
+priv fn busiest(mut v: ui.View<Msg>, snap: syspulse.core.Snapshot, w: f32, rows: u64, look: Look) {
+    v.col("busiest", ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
+        v.row("head", ui.Box { align: .Center, h: .Fixed(24.0) }) { mut v =>
+            v.text_box("title", "Busiest processes", .Fill, .Hug, look.heading)
+            v.text_box("cpu", "CPU", .Fixed(80.0), .Hug, look.small_right)
+            v.text_box("memory", "Memory", .Fixed(96.0), .Hug, look.small_right)
+        }
+        let list = match snap.processes {
+            .Ok(l) => l
+            .Err(e) => { problem(mut v, "The process list couldn't be read from /proc.", e, look); return }
+        }
+        let order = syspulse.core.select(list.items, "", syspulse.core.SortOrder { key: .Cpu, descending: true })
+        v.col("rows", ui.Box {}) { mut v =>
+            for i in 0..std.num.min(order.len(), rows) {
+                let p = list.items[order[i]]
+                v.row_ix(i, ui.Box { align: .Center, h: .Fixed(PROCESS_ROW) }) { mut v =>
+                    v.text_box("name", fit(p.name, w - 176.0, BODY_PT), .Fill, .Hug, look.body)
+                    v.text_box("cpu", syspulse.core.percent_text(p.cpu), .Fixed(80.0), .Hug, look.num)
+                    v.text_box("memory", syspulse.core.bytes_text(p.memory), .Fixed(96.0), .Hug, look.num_dim)
+                }
+            }
+        }
+    }
+}
+
+priv fn memory_section(mut v: ui.View<Msg>, snap: syspulse.core.Snapshot, w: f32, look: Look) {
+    section(mut v, "memory_use", w, "Memory in use", look) { mut v =>
+        match snap.memory {
+            .Ok(m) => memory_breakdown(mut v, m, w, look)
+            .Err(e) => problem(mut v, "Memory figures couldn't be read from /proc/meminfo.", e, look)
+        }
+    }
+}
+
+pub fn overview(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, extra: f32, look: Look) {
+    let at = Columns.new(w)
+    // Half the spare height goes to whole process rows, the rest to the CPU strip.
+    let extra_rows = (extra / 2.0 / PROCESS_ROW).to_u64()
+    let cpu_h = CPU_H + (extra - extra_rows.to_f32() * PROCESS_ROW).floor()
+    v.col("machine", ui.Box { gap: 4.0 }) { mut v =>
+        recorder(mut v, s, snap, at, cpu_h, look)
+        v.row("clock", ui.Box { pad: ui.Insets { left: at.name + COLUMN_GAP, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            time_axis(mut v, s, at.strip, look)
+        }
+        storage_row(mut v, snap, at, look)
+    }
+    if w < 640.0 {
+        busiest(mut v, snap, w, 5, look)
+        memory_section(mut v, snap, w, look)
+        return
+    }
+    let gap = 48.0
+    let left = ((w - gap) * 0.58).floor()
+    v.row("detail", ui.Box { gap }) { mut v =>
+        busiest(mut v, snap, left, 5 + extra_rows, look)
+        memory_section(mut v, snap, w - gap - left, look)
+    }
+}

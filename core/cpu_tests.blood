@@ -1,0 +1,56 @@
+namespace syspulse.core
+
+priv const STAT_A: str = "cpu  100 0 100 800 0 0 0 0 0 0\ncpu0 50 0 50 400 0 0 0 0 0 0\ncpu1 50 0 50 400 0 0 0 0 0 0\nintr 1 2 3\nctxt 9\n"
+priv const STAT_B: str = "cpu  150 0 150 900 0 0 0 0 0 0\ncpu0 100 0 100 400 0 0 0 0 0 0\ncpu1 50 0 50 500 0 0 0 0 0 0\nintr 1 2 3\nctxt 9\n"
+
+test "the first CPU sample has no percentage" {
+    let m = cpu_metrics(.None, parse_cpu(STAT_A)?, .None)
+    assert m.percent.is_none()
+    assert m.cores.len() == 2
+    assert m.cores[0].percent.is_none()
+}
+
+test "CPU use is the busy share of the delta" {
+    let m = cpu_metrics(.Some(parse_cpu(STAT_A)?), parse_cpu(STAT_B)?, .None)
+    assert (m.percent ?? -1.0) == 50.0
+    assert (m.cores[0].percent ?? -1.0) == 100.0
+    assert (m.cores[1].percent ?? -1.0) == 0.0
+}
+
+test "no elapsed ticks and counters going backwards give no percentage" {
+    let a = parse_cpu(STAT_A)?
+    let b = parse_cpu(STAT_B)?
+    assert cpu_percent(a.all, a.all).is_none()
+    assert cpu_percent(b.all, a.all).is_none()
+}
+
+test "iowait counts as idle and may step back without exceeding 100 percent" {
+    let a = CpuTimes { user: 10, idle: 100, iowait: 50 }
+    assert (cpu_percent(a, CpuTimes { user: 10, idle: 150, iowait: 100 }) ?? -1.0) == 0.0
+    assert (cpu_percent(a, CpuTimes { user: 40, idle: 100, iowait: 40 }) ?? -1.0) == 100.0
+}
+
+test "guest time is not counted twice" {
+    let s = parse_cpu("cpu  10 0 0 90 0 0 0 0 10 0\n")?
+    assert s.all.total() == 100
+}
+
+test "a core that came online between samples has no percentage" {
+    let before = parse_cpu("cpu  1 0 0 1 0 0 0 0\ncpu0 1 0 0 1 0 0 0 0\n")?
+    let after = parse_cpu("cpu  3 0 0 3 0 0 0 0\ncpu0 2 0 0 2 0 0 0 0\ncpu3 1 0 0 1 0 0 0 0\n")?
+    let m = cpu_metrics(.Some(before), after, .None)
+    assert m.cores[0].percent.is_some()
+    assert m.cores[1].id == 3
+    assert m.cores[1].percent.is_none()
+}
+
+test "malformed CPU data is a parse error, not zero" {
+    assert (try parse_cpu("")).err() == .Some(CollectError.Parse)
+    assert (try parse_cpu("cpu  1 2 x 4 5 6 7 8\n")).err() == .Some(CollectError.Parse)
+    assert (try parse_cpu("cpu  1 2 3\n")).err() == .Some(CollectError.Parse)
+}
+
+test "the CPU model is the text after the colon" {
+    assert parse_cpu_model("processor\t: 0\nmodel name\t: Intel(R) Core(TM) i5-6200U CPU @ 2.30GHz\n") == .Some("Intel(R) Core(TM) i5-6200U CPU @ 2.30GHz")
+    assert parse_cpu_model("processor\t: 0\n").is_none()
+}

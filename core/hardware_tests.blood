@@ -1,0 +1,84 @@
+/// Parsers and arithmetic for disks, sensors, batteries, graphics and connections.
+namespace syspulse.core
+
+test "disk counters that go back give no rate" {
+    let old: Vec<DiskCounters> = [DiskCounters { name: "sda", read: 900, written: 900, busy_ms: 5 }]
+    let d = disk_activity(old, DiskCounters { name: "sda", read: 100, written: 1000, busy_ms: 6 }, 1_000_000_000, .None)
+    assert d.read_rate.is_none() && d.write_rate.is_none() && d.busy.is_none()
+    assert (try parse_diskstats("8 0 sda 1 2 3\n")).is_err()
+}
+
+test "sensors get readable names, and absent ones are dropped" {
+    assert sensor_label("nvme", .Some("Composite"), 1) == "NVMe drive, Composite"
+    assert sensor_label("thinkpad", .None, 1) == "ThinkPad"
+    assert sensor_label("thinkpad", .None, 3) == "ThinkPad 3"
+    assert sensor_label("thinkpad", .Some("CPU"), 1) == "ThinkPad, CPU"
+    assert sensor_label("k10temp", .Some("CPU"), 1) == "CPU"
+    assert chip_label("iwlwifi_1") == "Wi-Fi"
+    assert parse_millidegrees("45500\n") == .Some(45.5)
+    for text in ["0", "-128000", "", "hot", "999000"] { assert parse_millidegrees(text).is_none() }
+}
+
+test "a battery in charge units needs its voltage for watts" {
+    let raw = BatteryRaw { now: .Some(1_000_000), full: .Some(3_000_000), flow: .Some(1_000_000), volts: .Some(12_000_000), in_charge: true }
+    let .Some(b) = battery("BAT0", "Charging", raw) else { assert false; return }
+    assert b.watts == .Some(12.0) && b.seconds == .Some(7200) && b.charge == .Charging && b.health.is_none()
+    // A battery held at a threshold isn't going anywhere.
+    let .Some(idle) = battery("BAT0", "Not charging", raw) else { assert false; return }
+    assert idle.charge == .Idle && idle.seconds.is_none()
+    assert battery("BAT0", "Unknown", BatteryRaw {}).is_none()
+}
+
+test "graphics handles, names and clocks" {
+    assert parse_gpu_client("pos:\t0\nflags:\t02\n").is_none()
+    let .Some(c) = parse_gpu_client("drm-pdev:\t0000:00:02.0\ndrm-client-id:\t7\ndrm-engine-render:\t50 ns\ndrm-engine-capacity-video:\t2\n") else { assert false; return }
+    assert c.engines.len() == 1 && c.engines[0].0 == "render" && c.engines[0].1 == 50
+    let ids = "# list\n1002  AMD\n\t1916  Wrong one\n8086  Intel\n\t1912  Other\n\t1916  Skylake GT2 [HD Graphics 520]\n\t\t103c 1  Sub\n\t9999  Plain name\nffff  End\n"
+    assert parse_pci_name(ids, "8086", "1916") == .Some("HD Graphics 520")
+    assert parse_pci_name(ids, "8086", "9999") == .Some("Plain name")
+    assert parse_pci_name(ids, "8086", "0000").is_none()
+    assert parse_dpm_clock("0: 300Mhz\n1: 1200Mhz *\n") == .Some(1200)
+}
+
+priv fn put_zeros(mut b: std.bytes.Bytes, n: u64) { for _ in 0..n { b.push_byte(0) } }
+
+/// One connection as the kernel lays it out: a header, an `inet_diag_msg` and a `tcp_info`.
+priv fn diag(first_octet: u8, inode: u32, acked: u64, received: u64) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_le(16 + 72 + 4 + 136)
+    b.push_u16_le(20)
+    put_zeros(mut b, 10)
+    b.push_byte(AF_INET)
+    put_zeros(mut b, 23)
+    b.push_byte(first_octet)
+    put_zeros(mut b, 43)
+    b.push_u32_le(inode)
+    b.push_u16_le(140)
+    b.push_u16_le(2)
+    put_zeros(mut b, 120)
+    b.push_u64_le(acked)
+    b.push_u64_le(received)
+    b
+}
+
+test "socket dumps give bytes by inode and leave out loopback" {
+    let b = diag(93, 7001, 500, 90000)
+    b.push_bytes(diag(127, 7002, 1, 1))
+    let .Ok(open) = try parse_sockets(b) else { assert false; return }
+    assert open.sockets == [SocketCount { inode: 7001, rx: 90000, tx: 500 }] && !open.done
+    b.push_u32_le(20)
+    b.push_u16_le(3)
+    put_zeros(mut b, 14)
+    let .Ok(page) = try parse_sockets(b) else { assert false; return }
+    assert page.done
+    // Cut short, and an error message.
+    assert (try parse_sockets(b.view_of()[..100])).is_err()
+    let refused = std.bytes.Bytes.new()
+    refused.push_u32_le(20)
+    refused.push_u16_le(2)
+    put_zeros(mut refused, 14)
+    assert (try parse_sockets(refused)).is_err()
+    assert socket_request(AF_INET6).len() == 72
+    assert parse_socket_link("socket:[42]") == .Some(42)
+    assert parse_socket_link("pipe:[42]").is_none()
+}

@@ -1,0 +1,92 @@
+/// Graphics cards from sysfs, and how busy they are. Drivers differ in what they tell an ordinary
+/// user: `amdgpu` gives a figure for the whole card, while `i915` and others only account for the
+/// programs that have it open, in `/proc/<pid>/fdinfo`.
+namespace syspulse.core
+
+@derive(Copy, Eq, Show)
+pub enum BusySource {
+    /// The driver's figure for the whole card.
+    Driver
+    /// Added up over the programs this user may inspect.
+    Programs
+}
+
+pub struct Gpu {
+    /// PCI address, which ties programs to the card.
+    pub slot: str
+    pub name: str
+    pub driver: str
+    pub busy: Option<f64>
+    pub source: BusySource
+    pub mhz: Option<u64>
+    pub max_mhz: Option<u64>
+    pub memory_used: Option<u64>
+    pub memory_total: Option<u64>
+}
+
+/// One open handle on a card, from `/proc/<pid>/fdinfo/<fd>`.
+pub struct GpuClient {
+    pub slot: str
+    pub id: str
+    /// Each engine with the nanoseconds it has worked for this client.
+    pub engines: Vec<(str, u64)>
+}
+
+/// `.None` for a file that isn't a graphics handle or whose driver doesn't account time.
+pub fn parse_gpu_client(text: str) -> Option<GpuClient> {
+    let slot: Option<str> = .None
+    let id: Option<str> = .None
+    let engines: Vec<(str, u64)> = []
+    for line in std.text.lines_views(text) {
+        let at = line.find(":") ?? 0
+        if at == 0 { continue }
+        let key = line[..at]
+        let value = line[(at + 1)..].trim()
+        if key == "drm-pdev" { slot = .Some(value.clone()) }
+        if key == "drm-client-id" { id = .Some(value.clone()) }
+        if key.starts_with("drm-engine-") && !key.starts_with("drm-engine-capacity-") {
+            let f = std.text.words_views(value)
+            if f.len() == 2 && f[1] == "ns" && (try std.num.parse_u64(f[0])).ok() is .Some(ns) {
+                engines.push((key[11..].clone(), ns))
+            }
+        }
+    }
+    if engines.is_empty() { return .None }
+    .Some(GpuClient { slot: slot?, id: id?, engines })
+}
+
+/// The device's name from `pci.ids`, given lowercase hex ids. The marketing name is in brackets
+/// when there is one.
+pub fn parse_pci_name(ids: str, vendor: str, device: str) -> Option<str> {
+    let inside = false
+    for line in std.text.lines_views(ids) {
+        if line.is_empty() || line.starts_with("#") { continue }
+        if !line.starts_with("\t") {
+            if inside { return .None }
+            inside = line.starts_with(vendor)
+            continue
+        }
+        if !inside || line.starts_with("\t\t") || !line[1..].starts_with(device) { continue }
+        let name = line[(1 + device.len())..].trim()
+        let open = name.find("[") ?? name.len()
+        let close = name.find("]") ?? 0
+        return .Some(if close > open + 1 { name[(open + 1)..close].clone() } else { name })
+    }
+    .None
+}
+
+pub fn vendor_name(vendor: str) -> str {
+    match vendor { "8086" => "Intel", "1002" => "AMD", "10de" => "NVIDIA", _ => "Unknown" }
+}
+
+/// The `*` clock of `pp_dpm_sclk`, in MHz.
+pub fn parse_dpm_clock(text: str) -> Option<u64> {
+    for line in std.text.lines_views(text) {
+        if !line.contains("*") { continue }
+        for word in std.text.words_views(line) {
+            let n = word.len()
+            if n > 3 && std.text.lower(word).ends_with("mhz") { return (try std.num.parse_u64(word[..(n - 3)])).ok() }
+        }
+    }
+    .None
+}

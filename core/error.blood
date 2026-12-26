@@ -1,0 +1,46 @@
+namespace syspulse.core
+
+/// Why a collector has no value. Kept distinct so the UI never shows a failure as zero.
+@derive(Copy, Eq, Show)
+pub enum CollectError {
+    /// The kernel interface isn't present on this system.
+    Unavailable
+    Denied
+    /// The process, interface or mount vanished between listing and reading.
+    Gone
+    /// The source was readable but not in the expected format.
+    Parse
+    Io
+}
+
+pub fn CollectError.label(e: CollectError) -> str {
+    match e {
+        .Unavailable => "Unavailable"
+        .Denied => "Permission denied"
+        .Gone => "Disappeared"
+        .Parse => "Unexpected format"
+        .Io => "Read error"
+    }
+}
+
+priv const ESRCH: i32 = 3
+
+/// Reading `/proc/<pid>` after the process exits gives ENOENT or ESRCH depending on timing.
+pub fn CollectError.from_io(kind: std.sys.IoKind) -> CollectError {
+    match kind {
+        .NotFound => .Unavailable
+        .Denied => .Denied
+        .Other(code) if code == ESRCH => .Gone
+        _ => .Io
+    }
+}
+
+/// Parses an unsigned decimal field; anything else is a parse error, never zero.
+pub fn number(s: str) -> u64 fails { CollectError } {
+    std.num.parse_u64(s) catch { _ => fail CollectError.Parse }
+}
+
+pub fn number_at(fields: [view str], i: u64) -> u64 fails { CollectError } {
+    if i >= fields.len() { fail CollectError.Parse }
+    number(fields[i])?
+}

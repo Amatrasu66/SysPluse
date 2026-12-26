@@ -1,0 +1,33 @@
+namespace syspulse.core
+
+/// How many samples a chart keeps: 4 minutes at the default 2 s interval.
+pub const HISTORY_CAP: u64 = 120
+
+/// A fixed-size ring of samples. `.None` is a gap: a refresh that produced no value.
+pub struct History {
+    priv slots: Vec<Option<f64>>
+    priv next: u64 = 0
+}
+
+pub fn History.new() -> History { History { slots: Vec.with_capacity(HISTORY_CAP) } }
+
+pub fn History.push(mut h: History, value: Option<f64>) {
+    if h.slots.len() < HISTORY_CAP {
+        h.slots.push(value)
+    } else {
+        h.slots[h.next] = value
+        h.next = (h.next + 1) % HISTORY_CAP
+    }
+}
+
+pub fn History.len(h: History) -> u64 { h.slots.len() }
+
+/// The `i`th sample, oldest first.
+pub fn History.at(h: History, i: u64) -> Option<f64> { h.slots[(h.next + i) % h.slots.len()] }
+
+/// The largest sample, or 0 when there is none.
+pub fn History.peak(h: History) -> f64 {
+    let top = 0.0
+    for v in h.slots { if v is .Some(x) && x > top { top = x } }
+    top
+}

@@ -1,0 +1,51 @@
+/// Text for figures. Only the presentation layers call these; models stay in raw units.
+namespace syspulse.core
+
+priv const UNITS: [str; 6] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"]
+
+priv fn scaled(value: f64) -> str {
+    let n = value
+    let unit: u64 = 0
+    // 1023.95 would print as 1024.0, so step up just before that.
+    while n >= 1023.95 && unit + 1 < UNITS.len() { n /= 1024.0; unit += 1 }
+    let out = ""
+    std.text.push_f64(mut out, n, if unit == 0 || n >= 99.95 { 0 } else { 1 })
+    out.push(" ")
+    out.push(UNITS[unit])
+    out
+}
+
+pub fn bytes_text(n: u64) -> str { scaled(n.to_f64()) }
+
+pub fn rate_text(r: Option<f64>) -> str {
+    let .Some(x) = r else { return "—" }
+    "${scaled(x)}/s"
+}
+
+pub fn decimal(x: f64, places: u8) -> str {
+    let out = ""
+    std.text.push_f64(mut out, x, places)
+    out
+}
+
+pub fn percent_text(p: Option<f64>) -> str {
+    let .Some(x) = p else { return "—" }
+    "${decimal(x, 1)}%"
+}
+
+pub fn celsius_text(c: f64) -> str { "${decimal(c, 0)} °C" }
+
+/// "2 h 5 min", or "40 min" under an hour.
+pub fn duration_text(seconds: u64) -> str {
+    let minutes = seconds / 60
+    if minutes < 60 { "$minutes min" } else { "${minutes / 60} h ${minutes % 60} min" }
+}
+
+pub fn uptime_text(seconds: u64) -> str {
+    let days = seconds / 86400
+    let hours = seconds / 3600 % 24
+    let minutes = seconds / 60 % 60
+    if days > 0 { return "${days}d ${hours}h ${minutes}m" }
+    if hours > 0 { return "${hours}h ${minutes}m" }
+    "${minutes}m ${seconds % 60}s"
+}

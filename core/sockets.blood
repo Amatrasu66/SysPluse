@@ -1,0 +1,130 @@
+/// Bytes carried by each TCP connection, from the kernel's socket diagnostics (`sock_diag(7)`).
+/// Linux offers an ordinary user nothing like it for UDP, so QUIC traffic isn't counted.
+namespace syspulse.core
+
+@derive(Copy, Eq, Show)
+pub struct SocketCount {
+    /// The socket's inode, as in the `socket:[N]` links under `/proc/<pid>/fd`.
+    pub inode: u64
+    pub rx: u64
+    pub tx: u64
+}
+
+/// What one netlink datagram held.
+pub struct SocketPage {
+    pub sockets: Vec<SocketCount>
+    /// The kernel has no more to send.
+    pub done: bool
+}
+
+const AF_INET: u8 = 2
+const AF_INET6: u8 = 10
+priv const SOCK_DIAG_BY_FAMILY: u16 = 20
+priv const NLMSG_ERROR: u16 = 2
+priv const NLMSG_DONE: u16 = 3
+/// Every TCP state but TIME_WAIT and LISTEN, which carry no data.
+priv const CARRYING: u32 = 0x0BBF
+priv const MESSAGE: u64 = 16
+/// `struct inet_diag_msg`; attributes follow it.
+priv const DIAG: u64 = 72
+priv const INFO: u16 = 2
+/// Offsets of `tcpi_bytes_acked` and `tcpi_bytes_received` in `struct tcp_info`.
+priv const ACKED: u64 = 120
+priv const RECEIVED: u64 = 128
+
+pub fn u16_at(b: [u8], at: u64) -> u16 { b[at].to_u16() | (b[at + 1].to_u16() << 8) }
+
+pub fn u32_at(b: [u8], at: u64) -> u32 { u16_at(b, at).to_u32() | (u16_at(b, at + 2).to_u32() << 16) }
+
+priv fn aligned(n: u64) -> u64 { (n + 3) / 4 * 4 }
+
+/// Asks for every connection of `family` with its `tcp_info`.
+pub fn socket_request(family: u8) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_u32_le(72)
+    out.push_u16_le(SOCK_DIAG_BY_FAMILY)
+    // NLM_F_REQUEST | NLM_F_DUMP
+    out.push_u16_le(0x301)
+    out.push_u32_le(1)
+    out.push_u32_le(0)
+    // Family, IPPROTO_TCP, the attributes wanted, padding.
+    for b in [family, 6u8, 2, 0] { out.push_byte(b) }
+    out.push_u32_le(CARRYING)
+    for _ in 0..48u64 { out.push_byte(0) }
+    out
+}
+
+/// Whether an address is this computer talking to itself.
+priv fn loopback(family: u8, a: [u8]) -> bool {
+    if family == AF_INET { return a[0] == 127 }
+    // ::ffff:127.x.x.x, then ::1.
+    let zeros = true
+    for i in 0..10u64 { if a[i] != 0 { zeros = false } }
+    if zeros && a[10] == 0xFF && a[11] == 0xFF { return a[12] == 127 }
+    for i in 10..15u64 { if a[i] != 0 { zeros = false } }
+    zeros && a[15] == 1
+}
+
+pub fn parse_sockets(b: [u8]) -> SocketPage fails { CollectError } {
+    let sockets: Vec<SocketCount> = []
+    let at: u64 = 0
+    while at + MESSAGE <= b.len() {
+        let len = u32_at(b, at).to_u64()
+        let kind = u16_at(b, at + 4)
+        if len < MESSAGE || at + len > b.len() { fail CollectError.Parse }
+        if kind == NLMSG_DONE { return SocketPage { sockets, done: true } }
+        if kind == NLMSG_ERROR { fail CollectError.Unavailable }
+        if kind == SOCK_DIAG_BY_FAMILY && len >= MESSAGE + DIAG {
+            let m = at + MESSAGE
+            let inode = u32_at(b, m + 68).to_u64()
+            let attr = m + DIAG
+            while attr + 4 <= at + len {
+                let size = u16_at(b, attr).to_u64()
+                if size < 4 || attr + size > at + len { break }
+                let info = attr + 4
+                if u16_at(b, attr + 2) == INFO && size >= 4 + RECEIVED + 8 && inode != 0 && !loopback(b[m], b[(m + 24)..(m + 40)]) {
+                    sockets.push(SocketCount { inode, rx: word_at(b, info + RECEIVED), tx: word_at(b, info + ACKED) })
+                }
+                attr += aligned(size)
+            }
+        }
+        at += aligned(len)
+    }
+    SocketPage { sockets, done: false }
+}
+
+/// The inode in a `socket:[N]` link.
+pub fn parse_socket_link(link: str) -> Option<u64> {
+    if !link.starts_with("socket:[") || !link.ends_with("]") { return .None }
+    (try std.num.parse_u64(link[8..(link.len() - 1)])).ok()
+}
+
+/// Every TCP connection on the system as a service, so tests can supply them.
+pub shareable service Sockets {
+    fn tcp() -> Vec<SocketCount> fails { CollectError };
+}
+
+priv fn dump(family: u8, mut out: Vec<SocketCount>) needs { LinuxSys } fails { CollectError } {
+    // AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC, NETLINK_SOCK_DIAG
+    let fd = LinuxSys.socket(16, 0x80002, 4) catch { _ => fail CollectError.Unavailable }
+    defer hang_up(fd)
+    set_timeout(fd, 1) catch { _ => fail CollectError.Io }
+    let _ = LinuxSys.write(fd, socket_request(family)) catch { _ => fail CollectError.Io }
+    let page: Vec<u8> = Vec.filled(65536, 0)
+    loop {
+        let n = LinuxSys.read(fd, mut page) catch { _ => fail CollectError.Io }
+        if n <= 0 { fail CollectError.Io }
+        let got = parse_sockets(page[..n.to_u64()])?
+        for s in got.sockets { out.push(s) }
+        if got.done { return }
+    }
+}
+
+pub layer Sockets.Live: Sockets needs { LinuxSys } {
+    fn tcp() -> Vec<SocketCount> fails { CollectError } {
+        let out: Vec<SocketCount> = []
+        dump(AF_INET, mut out)?
+        dump(AF_INET6, mut out)?
+        out
+    }
+}

@@ -1,0 +1,91 @@
+/// What SysPulse remembers between runs: one `name = value` line each, in a file people can edit.
+namespace syspulse.core
+
+/// The refresh intervals offered, in seconds.
+pub const INTERVALS: [u64; 3] = [1, 2, 5]
+
+@derive(Eq, Show)
+pub struct Settings {
+    pub interval_s: u64 = 2
+    pub sort: SortKey = .Cpu
+    pub descending: bool = true
+    /// The interface chosen on the Network page; `.None` follows the default route.
+    pub interface: Option<str> = .None
+    pub alerts: AlertRules = AlertRules {}
+}
+
+priv const SORT_NAMES: [(SortKey, str); 8] = [
+    (.Pid, "pid"), (.Name, "name"), (.User, "user"), (.State, "state"),
+    (.Cpu, "cpu"), (.Memory, "memory"), (.Down, "download"), (.Up, "upload"),
+]
+
+priv fn AlertKind.name(k: AlertKind) -> str {
+    match k { .Cpu => "cpu", .Memory => "memory", .Storage => "storage", .Temperature => "temperature", .Battery => "battery" }
+}
+
+pub fn settings_text(s: Settings) -> str {
+    let out = "# SysPulse settings. Changes made here are read the next time it starts.\n"
+    out.push("interval = ${s.interval_s}\n")
+    for (key, name) in SORT_NAMES { if key == s.sort { out.push("sort = $name ${if s.descending { "down" } else { "up" }}\n") } }
+    if s.interface is .Some(name) { out.push("interface = $name\n") }
+    out.push("notifications = ${if s.alerts.notify { "on" } else { "off" }}\n")
+    for k in ALERT_KINDS {
+        let r = s.alerts.rules[k.index()]
+        out.push("alert.${k.name()} = ${if r.on { "on" } else { "off" }} ${r.limit}\n")
+    }
+    out
+}
+
+priv fn switch(word: str) -> Option<bool> {
+    match word { "on" => .Some(true), "off" => .Some(false), _ => .None }
+}
+
+/// Reads what it understands. A missing, unknown or senseless entry keeps its default, so an old or
+/// damaged file never stops the program from starting.
+pub fn parse_settings(text: str) -> Settings {
+    let out = Settings {}
+    for line in std.text.lines_views(text) {
+        let at = line.find("=") ?? 0
+        if at == 0 || line.trim_view().starts_with("#") { continue }
+        let key = line[..at].trim()
+        let value = line[(at + 1)..].trim()
+        let words = std.text.words_views(value)
+        if words.is_empty() { continue }
+        if key == "interval" {
+            let n = std.num.parse_u64(value) ?? 0
+            for known in INTERVALS { if n == known { out.interval_s = n } }
+        }
+        if key == "sort" && words.len() == 2 && (words[1] == "up" || words[1] == "down") {
+            for (k, name) in SORT_NAMES { if name == words[0] { out.sort = k; out.descending = words[1] == "down" } }
+        }
+        if key == "interface" { out.interface = .Some(value.clone()) }
+        if key == "notifications" && switch(value) is .Some(on) { out.alerts.notify = on }
+        for k in ALERT_KINDS {
+            if key != "alert.${k.name()}" || words.len() != 2 { continue }
+            let (low, high) = k.bounds()
+            let limit = std.num.parse_u64(words[1]) ?? 0
+            if switch(words[0]) is .Some(on) && limit >= low && limit <= high { out.alerts.rules[k.index()] = AlertRule { on, limit } }
+        }
+    }
+    out
+}
+
+/// `$XDG_CONFIG_HOME/syspulse/settings`, or under `~/.config`. `.None` without a home directory.
+pub fn settings_path(config: Option<str>, home: Option<str>) -> Option<str> {
+    // The specification says to ignore a relative path.
+    if config is .Some(c) && c.starts_with("/") { return .Some("$c/syspulse/settings") }
+    if home is .Some(h) && h.starts_with("/") { return .Some("$h/.config/syspulse/settings") }
+    .None
+}
+
+pub fn load_settings(path: Option<str>) -> Settings needs { std.sys.Fs } {
+    let .Some(at) = path else { return Settings {} }
+    parse_settings(std.text.from_utf8_lossy(std.sys.Fs.read(at) ?? []))
+}
+
+pub fn save_settings(path: str, s: Settings) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folder = std.path.parent(path) catch { NotFound { .. } => "/" }
+    std.sys.Fs.make_dir_all(folder)?
+    // Written beside the old file and renamed over it, so a crash can't leave half a file.
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(settings_text(s)))?
+}

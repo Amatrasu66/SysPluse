@@ -1,0 +1,45 @@
+namespace syspulse.core
+
+priv const DEV: str = "Inter-|   Receive                                                |  Transmit\n face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n    lo:     100       1    0    0    0     0          0         0      100       1    0    0    0     0       0          0\nwlan0:5000 1 0 0 0 0 0 0 700 1 0 0 0 0 0 0\n"
+
+test "interface lines parse with and without a space after the colon" {
+    let n = parse_net_dev(DEV)?
+    assert n.len() == 2
+    assert n[0] == NetCounters { name: "lo", rx: 100, tx: 100 }
+    assert n[1] == NetCounters { name: "wlan0", rx: 5000, tx: 700 }
+}
+
+test "malformed interface tables are errors" {
+    assert (try parse_net_dev("")).err() == .Some(CollectError.Parse)
+    assert (try parse_net_dev("a|b\neth0: 1 2 3\n")).err() == .Some(CollectError.Parse)
+    assert (try parse_net_dev("a|b\nno colon here\n")).err() == .Some(CollectError.Parse)
+}
+
+test "a rate is bytes over elapsed time" {
+    assert (rate(1000, 3000, 2_000_000_000) ?? -1.0) == 1000.0
+    assert (rate(5, 5, 1_000_000_000) ?? -1.0) == 0.0
+    assert rate(1000, 3000, 0).is_none()
+}
+
+test "the first sample and a counter reset have no rate" {
+    let now = NetCounters { name: "eth0", rx: 500, tx: 900 }
+    assert interface_metrics([], now, 1_000_000_000, "up").rx_rate.is_none()
+    let old: Vec<NetCounters> = [NetCounters { name: "eth0", rx: 9000, tx: 100 }]
+    let m = interface_metrics(old, now, 1_000_000_000, "up")
+    assert m.rx_rate.is_none()
+    assert m.tx_rate.is_none()
+    assert m.rx_total == 500
+}
+
+test "rates match interfaces by name" {
+    let old: Vec<NetCounters> = [NetCounters { name: "eth1", rx: 0, tx: 0 }, NetCounters { name: "eth0", rx: 100, tx: 100 }]
+    let m = interface_metrics(old, NetCounters { name: "eth0", rx: 300, tx: 150 }, 1_000_000_000, "up")
+    assert (m.rx_rate ?? -1.0) == 200.0
+    assert (m.tx_rate ?? -1.0) == 50.0
+}
+
+test "the default route with the lowest metric is primary" {
+    let route = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\nwlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\neth0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\neth0\t0001A8C0\t00000000\t0001\t0\t0\t1\t00FFFFFF\t0\t0\t0\n"
+    assert parse_default_route(route) == .Some("eth0")
+    assert parse_default_route("Iface\tDestination\n").is_none()
+}

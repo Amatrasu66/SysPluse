@@ -1,0 +1,66 @@
+namespace syspulse.app
+
+priv fn sensor_row(mut v: ui.View<Msg>, i: u64, t: syspulse.core.Temperature, at: Columns, look: Look) {
+    v.row_ix(i, ui.Box { gap: COLUMN_GAP, h: .Fixed(32.0), align: .Center }) { mut v =>
+        v.text_box("name", fit(t.label, at.name, BODY_PT), .Fixed(at.name), .Hug, look.dim)
+        bar(mut v, "bar", at.strip, .Some(t.celsius), heat_level(t))
+        let figure = syspulse.core.celsius_text(t.celsius)
+        if t.critical is .Some(c) { figure.push(" of ${syspulse.core.decimal(c, 0)}") }
+        v.text_box("value", figure, .Fixed(at.figure), .Hug, look.body)
+    }
+}
+
+priv fn charge_text(b: syspulse.core.Battery) -> str {
+    let out = match b.charge { .Charging => "Charging", .Discharging => "Discharging", .Full => "Full", .Idle => "Not charging" }.clone()
+    if b.watts is .Some(w) && (b.charge == .Charging || b.charge == .Discharging) { out.push(" at ${syspulse.core.decimal(w, 1)} W") }
+    if b.seconds is .Some(left) { out.push(", ${syspulse.core.duration_text(left)} until ${if b.charge == .Charging { "full" } else { "empty" }}") }
+    out
+}
+
+priv fn wear_text(b: syspulse.core.Battery) -> str {
+    let out = if b.health is .Some(h) { "Holds ${syspulse.core.decimal(h, 0)}% of its original charge" } else { "Wear isn't reported" }
+    if b.cycles is .Some(n) { out.push(" after $n cycles") }
+    out
+}
+
+priv fn battery_row(mut v: ui.View<Msg>, i: u64, b: syspulse.core.Battery, at: Columns, look: Look) {
+    v.row_ix(i, ui.Box { gap: COLUMN_GAP, min_h: 72.0, align: .Center }) { mut v =>
+        v.text_box("name", fit(b.name, at.name, BODY_PT), .Fixed(at.name), .Hug, look.dim)
+        v.col("use", ui.Box { w: .Fixed(at.strip), gap: 8.0 }) { mut v =>
+            bar(mut v, "bar", at.strip, .Some(b.percent), battery_level(b))
+            v.text_box("charge", charge_text(b), .Fill, .Hug, look.body)
+            v.text_box("wear", wear_text(b), .Fill, .Hug, look.small)
+        }
+        v.col("figure", ui.Box { w: .Fixed(at.figure), gap: 4.0 }) { mut v =>
+            v.text("value", syspulse.core.percent_text(.Some(b.percent)), look.figure)
+            if battery_level(b) != .Normal { tag(mut v, "level", "Low", if battery_level(b) == .High { warn() } else { bad() }, look) }
+        }
+    }
+}
+
+pub fn sensors_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, extra: f32, look: Look) {
+    let at = Columns.new(w)
+    let found = snap.sensors
+    if found.temperatures.is_empty() {
+        v.text_box("cool", "This computer reports no temperatures. Virtual machines usually don't, and some desktops need a driver module such as nct6775.", .Fill, .Hug, look.dim)
+    } else {
+        level_panel(mut v, s, s.heat, .Celsius, heat_reading(snap), w, 240.0 + extra, look)
+        section(mut v, "temperatures", w, "Temperatures", look) { mut v =>
+            v.col("rows", ui.Box {}) { mut v => for i in 0..found.temperatures.len() { sensor_row(mut v, i, found.temperatures[i], at, look) } }
+        }
+    }
+    if !found.fans.is_empty() {
+        section(mut v, "fans", w, "Fans", look) { mut v =>
+            v.col("rows", ui.Box {}) { mut v =>
+                for i in 0..found.fans.len() {
+                    let f = found.fans[i]
+                    v.row_ix(i, ui.Box {}) { mut v => fact(mut v, "fan", f.label, if f.rpm == 0 { "Stopped" } else { "${f.rpm} rpm" }, look) }
+                }
+            }
+        }
+    }
+    section(mut v, "battery", w, "Battery", look) { mut v =>
+        if snap.batteries.is_empty() { v.text("none", "This computer has no battery", look.dim) }
+        for i in 0..snap.batteries.len() { battery_row(mut v, i, snap.batteries[i], at, look) }
+    }
+}

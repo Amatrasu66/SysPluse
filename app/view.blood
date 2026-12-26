@@ -1,0 +1,118 @@
+/// The window: sidebar, header and the current page.
+namespace syspulse.app
+
+priv fn sidebar(mut v: ui.View<Msg>, s: State, look: Look) {
+    let side = v.style(ui.Style { bg: .Some(sidebar_bg()) })
+    v.col("sidebar", ui.Box { w: .Fixed(SIDEBAR_W), h: .Fill, gap: 2.0, pad: ui.Insets.xy(12.0, 20.0), style: side }) { mut v =>
+        v.row("brand", ui.Box { align: .Center, h: .Fixed(36.0), pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            v.text("name", "SysPulse", look.heading)
+        }
+        v.spacer("space", .Fill, .Fixed(16.0))
+        for p in PAGES {
+            if p == .Settings { v.spacer("push", .Fill, .Fill) }
+            let on = s.page == p
+            let st = v.style(ui.Style {
+                bg: .Some(if on { raised() } else { sidebar_bg() })
+                hover_bg: .Some(raised())
+                color: .Some(if on { text() } else { secondary() })
+                font: ui.Font.sized(BODY_PT, FACE)
+                radius: 6.0
+                pad: ui.Insets.xy(12.0, 8.0)
+            })
+            v.stack(p.title(), ui.Box { h: .Fixed(36.0) }) { mut v =>
+                v.button_box("go", p.title(), .Fill, .Fill, st, .Show { page: p })
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                if s.latest is .Some(snap) {
+                    v.row("now", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                        v.text_box("figure", sidebar_figure(p, s, snap), .Fill, .Hug, if on { look.num } else { look.num_dim })
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The one fact that belongs under a page's title, or nothing when it couldn't be read.
+priv fn subtitle(s: State, snap: syspulse.core.Snapshot) -> str {
+    match s.page {
+        .Overview => {
+            let out = (s.host.hostname ?? "This computer").clone()
+            if s.host.distro is .Some(d) { out.push(", $d") }
+            if snap.system is .Ok(m) { out.push(", up ${syspulse.core.uptime_text(m.uptime_s)}") }
+            if s.host.kernel is .Some(k) { out.push(", kernel $k") }
+            move out
+        }
+        .Cpu => (s.host.cpu_model ?? "").clone()
+        .Memory => if snap.memory is .Ok(m) { "${syspulse.core.bytes_text(m.total)} in total" } else { "" }
+        .Processes => {
+            let .Ok(list) = snap.processes else { return "" }
+            if s.query.is_empty() { return "${list.items.len()} processes" }
+            "${syspulse.core.select(list.items, s.query, s.order).len()} of ${list.items.len()} processes"
+        }
+        .Storage => {
+            let .Ok(disks) = snap.storage else { return "" }
+            if disks.len() == 1 { "1 filesystem" } else { "${disks.len()} filesystems" }
+        }
+        .Network => if s.interface() is .Some(i) { "Traffic on ${i.name}" } else { "" }
+        .Gpu => if s.gpu() is .Some(g) { g.name.clone() } else { "" }
+        .Sensors => if snap.sensors.hottest() is .Some(t) { "${t.label} is the hottest" } else { "" }
+        .Alerts => match s.watch.active() { 0 => "Nothing needs attention", 1 => "1 alert is active", n => "$n alerts are active" }
+        .Settings => if s.settings_path.is_some() && !s.save_failed { "Changes are saved as you make them" } else { "Kept until the window closes" }
+    }
+}
+
+priv fn header(mut v: ui.View<Msg>, s: State, w: f32, look: Look) {
+    v.col("header", ui.Box { gap: 4.0 }) { mut v =>
+        v.row("top", ui.Box { gap: 16.0, align: .Center, h: .Fixed(36.0) }) { mut v =>
+            v.text_box("title", s.page.title(), .Fill, .Hug, look.title)
+            let (label, color) = match s.status() {
+                .Starting => ("Starting", muted())
+                .Live => ("Live, every ${s.interval_s} s", accent())
+                .Paused => ("Paused, last read ${ago(s.age_s())}", warn())
+                .Stale => ("Not updating, last read ${ago(s.age_s())}", bad())
+            }
+            tag(mut v, "status", label, color, look)
+            choice(mut v, "pause", if s.paused { "Resume" } else { "Pause" }, false, .TogglePause)
+        }
+        if s.latest is .Some(snap) { v.text_box("subtitle", fit(subtitle(s, snap), w, BODY_PT), .Fill, .Hug, look.dim) }
+    }
+}
+
+/// Where the process search box sits in the tree.
+pub fn search_id() -> ui.Id { ui.key("root").child("main").child("processes").child("tools").child("search") }
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let look = Look.new(mut v)
+    let base = v.style(ui.Style { bg: .Some(panel()) })
+    let w = std.num.max((v.width() - SIDEBAR_W - 2.0 * PAGE_PAD).floor(), 420.0)
+    // Height beyond the size the pages are laid out for; strips and lists grow into it.
+    let extra = std.num.max((v.height() - 760.0).floor(), 0.0)
+    v.key(ui.KeyIn.Char { ch: 'f' }, ui.Mods { cmd: true }, .Find)
+    if s.target.is_some() { v.key(ui.KeyIn.Escape, ui.Mods {}, .Deselect) }
+    v.row("root", ui.Box { w: .Fill, h: .Fill, style: base }) { mut v =>
+        sidebar(mut v, s, look)
+        v.col("main", ui.Box { w: .Fill, h: .Fill, gap: 20.0, pad: ui.Insets { left: PAGE_PAD, top: 20.0, right: PAGE_PAD, bottom: 0.0 } }) { mut v =>
+            header(mut v, s, w, look)
+            let body = ui.Box { h: .Fill, gap: 28.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 20.0 } }
+            if s.page == .Settings { v.scroll("Settings", body) { mut v => settings_page(mut v, s, w, look) }; return }
+            if s.page == .Alerts { v.scroll("Alerts", body) { mut v => alerts_page(mut v, s, w, look) }; return }
+            let .Some(snap) = s.latest else { v.text("waiting", "Collecting the first readings", look.dim); return }
+            if s.page == .Processes {
+                v.col("processes", ui.Box { gap: 12.0, ..body }) { mut v => processes_page(mut v, s, snap, w, look) }
+                return
+            }
+            v.scroll(s.page.title(), body) { mut v =>
+                match s.page {
+                    .Overview => overview(mut v, s, snap, w, extra, look)
+                    .Cpu => cpu_page(mut v, s, snap, w, extra, look)
+                    .Memory => memory_page(mut v, s, snap, w, extra, look)
+                    .Storage => storage_page(mut v, s, snap, w, look)
+                    .Network => network_page(mut v, s, snap, w, extra, look)
+                    .Gpu => gpu_page(mut v, s, snap, w, extra, look)
+                    .Sensors => sensors_page(mut v, s, snap, w, extra, look)
+                    .Processes | .Alerts | .Settings => {}
+                }
+            }
+        }
+    }
+}

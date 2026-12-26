@@ -1,0 +1,26 @@
+namespace syspulse.app
+
+pub fn settings_page(mut v: ui.View<Msg>, s: State, w: f32, look: Look) {
+    section(mut v, "refresh", w, "Read the system every", look) { mut v =>
+        v.row("intervals", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            for n in syspulse.core.INTERVALS {
+                choice(mut v, "every$n", if n == 1 { "1 second" } else { "$n seconds" }, s.interval_s == n, .Interval { seconds: n })
+            }
+        }
+        v.text("why", "Strips keep the last ${syspulse.core.HISTORY_CAP} readings, ${syspulse.core.HISTORY_CAP * s.interval_s / 60} minutes at this rate.", look.dim)
+    }
+    section(mut v, "kept", w, "Remembered between runs", look) { mut v =>
+        v.text_box("what", "The refresh rate, how processes are sorted, the network interface and your alerts.", .Fill, .Hug, look.dim)
+        if s.save_failed { tag(mut v, "failed", "The last change couldn't be saved", warn(), look) }
+        fact(mut v, "file", "Settings file", if s.settings_path is .Some(p) { p } else { "None. There is no home directory to keep it in." }, look)
+    }
+    section(mut v, "about", w, "About", look) { mut v =>
+        v.col("facts", ui.Box {}) { mut v =>
+            fact(mut v, "version", "SysPulse", VERSION, look)
+            fact(mut v, "license", "License", "MIT, free to use, change and share", look)
+            fact(mut v, "blood", "Built with Blood", BLOOD_VERSION, look)
+            fact(mut v, "source", "Data source", "/proc, /sys and the kernel on this computer", look)
+            fact(mut v, "net", "Network use", "None. It only talks to your own desktop, for notifications.", look)
+        }
+    }
+}

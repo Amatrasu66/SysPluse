@@ -1,0 +1,121 @@
+/// When a reading is worth interrupting someone for.
+namespace syspulse.core
+
+@derive(Copy, Eq, Show)
+pub enum AlertKind { Cpu, Memory, Storage, Temperature, Battery }
+
+pub const ALERT_KINDS: [AlertKind; 5] = [.Cpu, .Memory, .Storage, .Temperature, .Battery]
+
+@derive(Copy, Eq, Show)
+pub struct AlertRule {
+    pub on: bool
+    /// Percent, or degrees Celsius for temperature.
+    pub limit: u64
+}
+
+@derive(Eq, Show)
+pub struct AlertRules {
+    /// In the order of `ALERT_KINDS`.
+    pub rules: [AlertRule; 5] = [
+        AlertRule { on: true, limit: 95 }
+        AlertRule { on: true, limit: 90 }
+        AlertRule { on: true, limit: 90 }
+        AlertRule { on: true, limit: 90 }
+        AlertRule { on: true, limit: 15 }
+    ]
+    /// Also send a desktop notification.
+    pub notify: bool = true
+}
+
+/// The lowest and highest limit that make sense, 5 apart.
+pub fn AlertKind.bounds(k: AlertKind) -> (u64, u64) {
+    match k {
+        .Cpu | .Memory | .Storage => (50, 100)
+        .Temperature => (50, 110)
+        .Battery => (5, 50)
+    }
+}
+
+/// How long the reading has to stay past its limit. CPU and heat spike in normal use.
+pub fn AlertKind.hold_s(k: AlertKind) -> u64 {
+    match k { .Cpu => 30, .Temperature => 10, .Memory | .Storage | .Battery => 0 }
+}
+
+/// How far a reading has to come back before the same alert can fire again.
+priv const MARGIN: f64 = 3.0
+
+priv struct Watch { kind: AlertKind, subject: str, since_ns: u64, fired: bool }
+
+pub struct AlertWatch { priv watches: Vec<Watch> = [] }
+
+pub fn AlertWatch.new() -> AlertWatch { AlertWatch {} }
+
+/// One figure an alert could be about.
+priv struct Candidate { kind: AlertKind, subject: str, value: f64, notice: Notice }
+
+priv fn candidates(s: Snapshot) -> Vec<Candidate> {
+    let out: Vec<Candidate> = []
+    if s.cpu is .Ok(c) && c.percent is .Some(p) {
+        let body = "It has been at ${percent_text(.Some(p))} or close to it for ${AlertKind.Cpu.hold_s()} seconds."
+        out.push(Candidate { kind: .Cpu, subject: "", value: p, notice: Notice { title: "The CPU is very busy", body, critical: false } })
+    }
+    if s.memory is .Ok(m) {
+        let p = share(m.used, m.total)
+        let body = "${percent_text(.Some(p))} is in use. ${bytes_text(m.available)} is available."
+        out.push(Candidate { kind: .Memory, subject: "", value: p, notice: Notice { title: "Memory is nearly full", body, critical: true } })
+    }
+    if s.storage is .Ok(disks) {
+        for d in disks {
+            if d.usage is .Known(c) {
+                let body = "${percent_text(.Some(c.percent()))} is in use. ${bytes_text(c.available)} is available."
+                out.push(Candidate { kind: .Storage, subject: d.mount.point.clone(), value: c.percent(), notice: Notice { title: "${d.mount.point} is nearly full", body, critical: false } })
+            }
+        }
+    }
+    if s.sensors.hottest() is .Some(t) {
+        // One subject for the whole computer: which sensor is hottest changes from second to second.
+        let body = "The hottest sensor is ${t.label}."
+        out.push(Candidate { kind: .Temperature, subject: "", value: t.celsius, notice: Notice { title: "Running hot at ${celsius_text(t.celsius)}", body, critical: true } })
+    }
+    for b in s.batteries {
+        // On mains power a low battery is already being dealt with.
+        let value = if b.charge == .Discharging { b.percent } else { 100.0 }
+        let body = if b.seconds is .Some(left) { "About ${duration_text(left)} left at this rate." } else { "Plug in soon." }
+        out.push(Candidate { kind: .Battery, subject: b.name.clone(), value, notice: Notice { title: "Battery at ${percent_text(.Some(b.percent))}", body, critical: true } })
+    }
+    out
+}
+
+/// Takes in a reading and returns the alerts it sets off. Each fires once, then waits until the
+/// reading has come back past its limit by a margin.
+pub fn AlertWatch.check(mut w: AlertWatch, rules: AlertRules, s: Snapshot) -> Vec<Notice> {
+    let out: Vec<Notice> = []
+    let kept: Vec<Watch> = []
+    for c in candidates(s) {
+        let rule = rules.rules[c.kind.index()]
+        if !rule.on { continue }
+        let limit = rule.limit.to_f64()
+        let (over, clear) = if c.kind == .Battery { (c.value <= limit, c.value > limit + MARGIN) } else { (c.value >= limit, c.value < limit - MARGIN) }
+        let now = Watch { kind: c.kind, subject: c.subject.clone(), since_ns: s.at_ns, fired: false }
+        for old in w.watches { if old.kind == c.kind && old.subject == c.subject { now = old.clone() } }
+        if clear || (!over && !now.fired) { continue }
+        if over && !now.fired && s.at_ns - now.since_ns >= c.kind.hold_s() * 1_000_000_000 {
+            now.fired = true
+            out.push(c.notice.clone())
+        }
+        kept.push(now)
+    }
+    w.watches = kept
+    out
+}
+
+/// How many alerts are going on now.
+pub fn AlertWatch.active(w: AlertWatch) -> u64 {
+    let n: u64 = 0
+    for x in w.watches { if x.fired { n += 1 } }
+    n
+}
+
+pub fn AlertKind.index(k: AlertKind) -> u64 {
+    match k { .Cpu => 0, .Memory => 1, .Storage => 2, .Temperature => 3, .Battery => 4 }
+}

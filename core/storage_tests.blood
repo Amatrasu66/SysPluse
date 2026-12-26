@@ -1,0 +1,53 @@
+namespace syspulse.core
+
+priv const MOUNTS: str = "proc /proc proc rw 0 0\n/dev/sda2 / btrfs rw 0 0\n/dev/sda2 /home btrfs rw 0 0\n/dev/sda1 /boot vfat rw 0 0\ntmpfs /run tmpfs rw 0 0\n/dev/sdb1 /run/media/My\\040Disk ext4 rw 0 0\nnas:/data /mnt/nas nfs4 rw 0 0\n"
+
+test "mounts parse with escaped spaces" {
+    let m = parse_mounts(MOUNTS)?
+    assert m.len() == 7
+    assert m[5].point == "/run/media/My Disk"
+    assert unescape_mount("a\\134b\\04") == "a\\b\\04"
+}
+
+test "a mount over the same point replaces the earlier one" {
+    let m = parse_mounts("/dev/a /mnt ext4 rw 0 0\n/dev/b /mnt xfs rw 0 0\n")?
+    assert m.len() == 1
+    assert m[0].device == "/dev/b"
+}
+
+test "malformed mounts are an error" {
+    assert (try parse_mounts("/dev/a /mnt\n")).err() == .Some(CollectError.Parse)
+}
+
+test "disks drop pseudo filesystems, merge one device and flag network mounts" {
+    let d = disk_mounts(parse_mounts(MOUNTS)?)
+    assert d.len() == 4
+    assert d[0].mount.point == "/"
+    assert d[0].also == 1
+    assert d[1].mount.point == "/boot"
+    assert d[2].mount.point == "/mnt/nas"
+    assert d[2].usage == Usage.Remote
+}
+
+test "capacity follows df: used excludes free, available excludes reserved blocks" {
+    let c = StatvfsRaw { bsize: 4096, frsize: 1024, blocks: 1000, bfree: 400, bavail: 300 }.capacity() ?? Capacity { total: 0, used: 0, available: 0 }
+    assert c == Capacity { total: 1_024_000, used: 614_400, available: 307_200 }
+    assert c.percent() > 66.6 && c.percent() < 66.7
+}
+
+test "impossible capacities are refused" {
+    assert StatvfsRaw {}.capacity().is_none()
+    assert StatvfsRaw { bsize: 1, frsize: 1, blocks: 5, bfree: 9 }.capacity().is_none()
+    assert StatvfsRaw { bsize: 4096, frsize: 4096, blocks: std.u64.MAX, bfree: 0 }.capacity().is_none()
+}
+
+test "statvfs answers for the root and fails for a missing path" {
+    provide { StatvfsSys, Disks.Live } {
+        let c = Disks.capacity("/")?.capacity() ?? Capacity { total: 0, used: 0, available: 0 }
+        assert c.total > 0
+        assert c.used <= c.total
+        assert (try Disks.capacity("/no/such/mount")).err() == .Some(CollectError.Unavailable)
+    }
+}
+
+test "the C struct has glibc's size" { assert std.mem.size_of<StatvfsRaw>() == 112 }

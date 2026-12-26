@@ -1,0 +1,109 @@
+/// Mounted filesystems from `/proc/self/mounts`, sized with `statvfs`.
+namespace syspulse.core
+
+@derive(Eq, Show)
+pub struct Mount {
+    pub device: str
+    pub point: str
+    pub kind: str
+}
+
+@derive(Copy, Eq, Show)
+pub struct Capacity {
+    pub total: u64
+    pub used: u64
+    /// What an unprivileged user can still write; excludes root's reserved blocks.
+    pub available: u64
+}
+
+/// Used share of the space a user can reach, as `df` reports it.
+pub fn Capacity.percent(c: Capacity) -> f64 { share(c.used, c.used + c.available) }
+
+@derive(Copy, Eq, Show)
+pub enum Usage {
+    Known(Capacity)
+    /// Network mounts aren't queried: `statvfs` blocks for as long as the server is unreachable.
+    Remote
+    Failed(CollectError)
+}
+
+pub struct FilesystemInfo {
+    pub mount: Mount
+    pub usage: Usage
+    /// Other mount points of the same device, such as btrfs subvolumes and bind mounts.
+    pub also: u64 = 0
+}
+
+priv const PSEUDO: [str; 33] = [
+    "autofs", "binfmt_misc", "bpf", "cgroup", "cgroup2", "configfs", "debugfs", "devpts",
+    "devtmpfs", "efivarfs", "fuse.gvfsd-fuse", "fuse.portal", "fusectl", "hugetlbfs", "mqueue",
+    "nsfs", "overlay", "proc", "pstore", "ramfs", "rpc_pipefs", "securityfs", "selinuxfs",
+    "squashfs", "sysfs", "tmpfs", "tracefs", "fuse.lxcfs", "fuse.snapfuse", "none", "rootfs",
+    "resctrl", "fuse.xdg-document-portal",
+]
+
+priv const REMOTE: [str; 12] = [
+    "9p", "afs", "ceph", "cifs", "fuse.glusterfs", "fuse.rclone", "fuse.sshfs", "ncpfs", "nfs",
+    "nfs4", "smb3", "smbfs",
+]
+
+priv fn listed(names: [str], name: str) -> bool {
+    for n in names { if n == name { return true } }
+    false
+}
+
+/// Kernel and in-memory filesystems that don't describe a disk. A container's overlay root is
+/// kept, as it is the only view of its disk.
+pub fn Mount.is_pseudo(m: Mount) -> bool { m.point != "/" && listed(PSEUDO, m.kind) }
+
+pub fn Mount.is_remote(m: Mount) -> bool { listed(REMOTE, m.kind) }
+
+priv fn octal(b: u8) -> bool { b >= '0' && b <= '7' }
+
+/// Decodes the kernel's `\ooo` escapes for space, tab, newline and backslash.
+pub fn unescape_mount(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == '\\' && i + 3 < s.len() && octal(s.byte(i + 1)) && octal(s.byte(i + 2)) && octal(s.byte(i + 3)) {
+            let n = (s.byte(i + 1) - '0').to_u64() * 64 + (s.byte(i + 2) - '0').to_u64() * 8 + (s.byte(i + 3) - '0').to_u64()
+            out.push_byte(n.to_u8())
+            i += 4
+        } else {
+            out.push_byte(b)
+            i += 1
+        }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// A later mount on the same point hides the earlier one, so the last entry wins.
+pub fn parse_mounts(text: str) -> Vec<Mount> fails { CollectError } {
+    let out: Vec<Mount> = []
+    for line in text.lines() {
+        if line.is_empty() { continue }
+        let f = line.split(" ")
+        if f.len() < 4 { fail CollectError.Parse }
+        let m = Mount { device: unescape_mount(f[0]), point: unescape_mount(f[1]), kind: f[2].clone() }
+        out.retain { old => old.point != m.point }
+        out.push(m)
+    }
+    out
+}
+
+/// One entry per real device, at its shortest mount point, with `/` first.
+pub fn disk_mounts(move mounts: Vec<Mount>) -> Vec<FilesystemInfo> {
+    mounts.sort_by { a, b =>
+        let by_len = a.point.len().cmp(b.point.len())
+        if by_len is .Equal { a.point.cmp(b.point) } else { by_len }
+    }
+    let out: Vec<FilesystemInfo> = []
+    for m in move mounts {
+        if m.is_pseudo() { continue }
+        let same = out.find_index { f => f.mount.device == m.device && f.mount.kind == m.kind }
+        if same is .Some(i) { out[i].also += 1; continue }
+        out.push(FilesystemInfo { usage: if m.is_remote() { .Remote } else { .Failed(.Unavailable) }, mount: m })
+    }
+    out
+}
