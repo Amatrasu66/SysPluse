@@ -94,7 +94,7 @@ pub fn load_settings(path: Option<str>) -> Settings needs { std.sys.Fs } {
 }
 
 pub fn save_settings(path: str, s: Settings) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let folder = std.path.parent(path) catch { NotFound { .. } => "/" }
+    let folder = std.path.parent_in(std.path.host_flavor(), path) catch { NotFound { .. } => "/" }
     std.sys.Fs.make_dir_all(folder)?
     // Written beside the old file and renamed over it, so a crash can't leave half a file.
     std.sys.Fs.write_atomic(path, std.bytes.of_str(settings_text(s)))?

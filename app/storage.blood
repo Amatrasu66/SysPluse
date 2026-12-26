@@ -41,7 +41,7 @@ priv fn activity(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w:
             if d.read_total + d.written_total == 0 { continue }
             let name = if d.model is .Some(m) { "${d.name}, $m" } else { d.name.clone() }
             v.row_ix(i, ui.Box {}) { mut v =>
-                fact(mut v, "disk", fit(name, 208.0, BODY_PT), "${syspulse.core.rate_text(d.read_rate)} read, ${syspulse.core.rate_text(d.write_rate)} written, busy ${syspulse.core.percent_text(d.busy)} of the time", look)
+                fact(mut v, "disk", fit(name, 168.0, BODY_PT), "${syspulse.core.rate_text(d.read_rate)} read, ${syspulse.core.rate_text(d.write_rate)} written, busy ${syspulse.core.percent_text(d.busy)} of the time", look)
             }
         }
     }

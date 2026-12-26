@@ -54,5 +54,5 @@ pub fn network_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot,
         fact(mut v, "state", "Link state", shown.state, look)
         fact(mut v, "route", "Default route", if net.primary is .Some(n) { if n == shown.name { "Through ${shown.name}" } else { "Through $n, not ${shown.name}" } } else { "None found" }, look)
     }
-    v.text("note", "Received data runs up from the middle line and sent data down, on one scale. Totals are the kernel's counters, which restart with the interface.", look.small)
+    v.text("note", "Received data runs up from the middle line and sent data down, on one scale. Totals are the system's counters, which restart with the interface.", look.small)
 }

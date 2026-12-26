@@ -4,7 +4,7 @@ priv fn rule_label(k: syspulse.core.AlertKind) -> (str, str) {
     match k {
         .Cpu => ("CPU use", "at or above, for 30 seconds")
         .Memory => ("Memory use", "at or above")
-        .Storage => ("Any filesystem", "at or above")
+        .Storage => (here("Any filesystem", "Any drive"), "at or above")
         .Temperature => ("Hottest sensor", "at or above, for 10 seconds")
         .Battery => ("Battery", "at or below, on battery power")
     }

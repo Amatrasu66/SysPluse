@@ -11,7 +11,8 @@ const MOST_BANDS: u64 = 32
 /// Widths of the process list and of what runs beside it. In a narrow window they stack.
 pub fn overview_split(w: f32) -> (f32, f32) {
     if w < 640.0 { return (w, w) }
-    let list = std.num.min((w * 0.36).floor(), 480.0)
+    // Any narrower and the heading and longer program names no longer fit.
+    let list = (w * 0.36).floor().clamp(300.0, 480.0)
     (list, w - list - PART_GAP)
 }
 

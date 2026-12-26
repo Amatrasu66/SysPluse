@@ -1,4 +1,4 @@
-# Builds SysPulse on a real Windows machine and runs its tests there.
+# Builds SysPulse on a real Windows machine, runs its tests there, and uses its window.
 name: Windows
 
 on:
@@ -13,48 +13,24 @@ concurrency:
   group: windows-${{ github.ref }}
   cancel-in-progress: true
 
-jobs:
-  windows:
-    runs-on: windows-2025
-    timeout-minutes: 40
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - name: Keep LF line endings
-        run: |
-          git config --global core.autocrlf false
-          git config --global core.eol lf
+defaults:
+  run:
+    shell: pwsh
 
+jobs:
+  tests:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      # Blood hashes its sources, so line endings have to stay as they are in the repository.
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-
-      - name: Install Blood 0.0.23
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $zip = Join-Path $env:RUNNER_TEMP 'blood.zip'
-          curl.exe -fsSL --retry 3 -o $zip https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-windows-x86_64.zip
-          if ($LASTEXITCODE -ne 0) { throw 'download failed' }
-          $want = '5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc'
-          $got = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
-          if ($got -ne $want) { throw "checksum is $got, expected $want" }
-          $dir = Join-Path $env:RUNNER_TEMP 'blood'
-          Expand-Archive $zip $dir
-          Join-Path $dir 'bin' | Out-File $env:GITHUB_PATH -Append
-          Join-Path $env:ProgramFiles 'LLVM\bin' | Out-File $env:GITHUB_PATH -Append
-
-      - name: Tool versions
-        run: |
-          blood --version
-          clang --version
-          lld-link --version
+      - uses: ./.github/actions/blood
 
       - name: Compare structure layouts with the Windows SDK
         run: clang -std=c23 -fsyntax-only tools/windows/layout.c
-
-      - name: Build
-        run: ./tools/build.ps1
 
       - name: Tests
         if: always()
@@ -67,9 +43,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'probe build failed' }
           ./syspulse-probe.exe
 
-      - name: Open the window
-        if: always()
-        run: ./tools/windows/screenshot.ps1
+  window:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/blood
+
+      - name: Build
+        run: ./tools/build.ps1
+
+      - name: Use the window
+        run: ./tools/windows/use-window.ps1
 
       - name: Pictures as text
         if: always()

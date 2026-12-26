@@ -4,6 +4,8 @@ Package {
     entry: "syspulse.app.main"
     caps: [.Fs, .Clock, .Scheduler, .Stdio, .Process, .Env]
     test_caps: [.Fs, .Clock, .Scheduler]
+    // Without this, Windows opens a terminal behind the window.
+    ffi: Ffi { symbols: [], windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] } }
     deps: [
         Dep { name: "syspulse.core", caps: [.Fs, .Clock], allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }

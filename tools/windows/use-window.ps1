@@ -93,6 +93,8 @@ try {
     if (-not $victim.WaitForExit(8000)) { Save-Picture 'not-ended'; throw 'the program is still running' }
     [void](Find-Shown '*has ended.')
     Write-Host "ending a program: done, its exit code is $($victim.ExitCode)"
+    Invoke-Shown 'Settings'
+    Invoke-Shown 'Light'
 
     $app.Refresh()
     Write-Host ("memory {0:N0} MB, processor time {1:N1} s" -f ($app.WorkingSet64 / 1MB), $app.TotalProcessorTime.TotalSeconds)
@@ -100,8 +102,18 @@ try {
     if (-not $app.WaitForExit(10000)) { throw 'still running 10 seconds after its window was closed' }
     if ($app.ExitCode -ne 0) { throw "it ended with code $($app.ExitCode)" }
     Write-Host "closed: exit code 0"
-    Write-Host 'settings:'
-    Get-Content $settings
+
+    if (-not (Select-String -Path $settings -Pattern '^theme = light$' -Quiet)) { throw 'the light theme was not saved' }
+    $app = Start-Process (Resolve-Path '.\syspulse.exe') -PassThru
+    Start-Sleep -Seconds 6
+    $app.Refresh()
+    Save-Picture 'second-run'
+    $before = $app.TotalProcessorTime
+    Start-Sleep -Seconds 20
+    $app.Refresh()
+    Write-Host ("left alone for 20 s, it used {0:N1}% of one logical processor and {1:N0} MB" -f (($app.TotalProcessorTime - $before).TotalSeconds * 5), ($app.WorkingSet64 / 1MB))
+    [void]$app.CloseMainWindow()
+    if (-not $app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw 'the second run did not end cleanly' }
 }
 finally {
     foreach ($p in $app, $victim) { if ($p -and -not $p.HasExited) { $p.Kill() } }

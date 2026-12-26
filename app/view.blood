@@ -57,7 +57,8 @@ priv fn subtitle(s: State, snap: syspulse.core.Snapshot) -> str {
         }
         .Storage => {
             let .Ok(disks) = snap.storage else { return "" }
-            if disks.len() == 1 { "1 filesystem" } else { "${disks.len()} filesystems" }
+            let what = here("filesystem", "drive")
+            "${disks.len()} $what${if disks.len() == 1 { "" } else { "s" }}"
         }
         .Network => if s.interface() is .Some(i) { "Traffic on ${i.name}" } else { "" }
         .Gpu => if s.gpu() is .Some(g) { g.name.clone() } else { "" }
