@@ -1,0 +1,60 @@
+/// Memory and swap from `/proc/meminfo`, in bytes.
+namespace syspulse.core
+
+@derive(Copy, Eq, Show)
+pub struct MemoryMetrics {
+    pub total: u64
+    pub available: u64
+    /// `total - available`: memory that can't be reclaimed without swapping.
+    pub used: u64
+    pub free: u64
+    /// Buffers, page cache and reclaimable slab. Largely reclaimable, so not part of `used`.
+    pub cached: u64
+    pub swap_total: u64
+    pub swap_used: u64
+    /// True when the kernel has no `MemAvailable` (before 3.14) and it was estimated.
+    pub estimated: bool = false
+}
+
+/// Reads `Name:  123 kB`. A missing field is `.None`; a present but malformed one is an error.
+priv fn meminfo_field(lines: [view str], name: str) -> Option<u64> fails { CollectError } {
+    for line in lines {
+        if !line.starts_with(name) || line.len() <= name.len() || line.byte(name.len()) != ':' { continue }
+        let words = std.text.words_views(line)
+        let n = number_at(words, 1)?
+        // The kernel prints every size in kB, which here means KiB.
+        if words.len() != 3 || words[2] != "kB" { fail CollectError.Parse }
+        if n > std.u64.MAX / 1024 { fail CollectError.Parse }
+        return .Some(n * 1024)
+    }
+    .None
+}
+
+pub fn parse_memory(text: str) -> MemoryMetrics fails { CollectError } {
+    let lines = std.text.lines_views(text)
+    let .Some(total) = meminfo_field(lines, "MemTotal")? else { fail CollectError.Parse }
+    let .Some(free) = meminfo_field(lines, "MemFree")? else { fail CollectError.Parse }
+    if total == 0 { fail CollectError.Parse }
+    let buffers = meminfo_field(lines, "Buffers")? ?? 0
+    let page_cache = meminfo_field(lines, "Cached")? ?? 0
+    let slab = meminfo_field(lines, "SReclaimable")? ?? 0
+    let shmem = meminfo_field(lines, "Shmem")? ?? 0
+    let cached = buffers + page_cache + slab
+    let exact = meminfo_field(lines, "MemAvailable")?
+    let estimated = exact.is_none()
+    // Shmem sits in the page cache but can't be dropped.
+    let guess = free + (if cached > shmem { cached - shmem } else { 0 })
+    let available = std.num.min(exact ?? guess, total)
+    let swap_total = meminfo_field(lines, "SwapTotal")? ?? 0
+    let swap_free = std.num.min(meminfo_field(lines, "SwapFree")? ?? 0, swap_total)
+    MemoryMetrics {
+        total, available, used: total - available, free, cached
+        swap_total, swap_used: swap_total - swap_free, estimated
+    }
+}
+
+/// `part` as a percentage of `whole`; 0 for an empty whole, such as a machine without swap.
+pub fn share(part: u64, whole: u64) -> f64 {
+    if whole == 0 { return 0.0 }
+    part.to_f64() * 100.0 / whole.to_f64()
+}

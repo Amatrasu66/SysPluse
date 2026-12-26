@@ -1,0 +1,50 @@
+namespace syspulse.core
+
+test "uptime and load parse" {
+    assert parse_uptime("93784.55 180000.10\n")? == 93784
+    assert (try parse_uptime("")).err() == .Some(CollectError.Parse)
+    assert (try parse_uptime("soon 1\n")).err() == .Some(CollectError.Parse)
+    assert parse_load("0.50 1.25 2.00 1/200 999\n") == .Some((0.5, 1.25, 2.0))
+    assert parse_load("x y z").is_none()
+}
+
+test "os-release names are unquoted" {
+    assert parse_os_release("NAME=Arch\nPRETTY_NAME=\"Arch Linux\"\n") == .Some("Arch Linux")
+    assert parse_os_release("PRETTY_NAME=Plain\n") == .Some("Plain")
+    assert parse_os_release("NAME=x\n").is_none()
+}
+
+test "the auxiliary vector gives ticks and page size" {
+    let v: Vec<u8> = Vec.filled<u8>(48, 0)
+    v[0] = 6
+    v[9] = 64 // 0x4000
+    v[16] = 17
+    v[24] = 250
+    assert parse_auxv(v) == ProcessUnits { hz: 250, page_size: 16384 }
+    assert parse_auxv([]) == ProcessUnits { hz: 100, page_size: 4096 }
+}
+
+test "history is bounded, ordered and keeps gaps" {
+    let h = History.new()
+    for i in 0..(HISTORY_CAP + 5) { h.push(.Some(i.to_f64())) }
+    assert h.len() == HISTORY_CAP
+    assert h.at(0) == .Some(5.0)
+    assert h.at(HISTORY_CAP - 1) == .Some(124.0)
+    h.push(.None)
+    assert h.at(HISTORY_CAP - 1).is_none()
+    assert h.peak() == 124.0
+}
+
+test "figures format with clear units" {
+    assert bytes_text(0) == "0 B"
+    assert bytes_text(1023) == "1023 B"
+    assert bytes_text(1536) == "1.5 KiB"
+    assert bytes_text(16 * 1024 * 1024 * 1024) == "16.0 GiB"
+    assert bytes_text(1048575) == "1.0 MiB"
+    assert rate_text(.Some(2048.0)) == "2.0 KiB/s"
+    assert rate_text(.None) == "—"
+    assert percent_text(.Some(12.345)) == "12.3%"
+    assert uptime_text(93784) == "1d 2h 3m"
+    assert uptime_text(3700) == "1h 1m"
+    assert uptime_text(59) == "0m 59s"
+}

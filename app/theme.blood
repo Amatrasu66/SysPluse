@@ -1,0 +1,191 @@
+/// Colours, type and the small pieces every page is built from.
+namespace syspulse.app
+
+priv fn rgb(hex: u32) -> ui.Color {
+    ui.Color.srgb((hex >> 16 & 0xFF).to_u8(), (hex >> 8 & 0xFF).to_u8(), (hex & 0xFF).to_u8(), 1.0)
+}
+
+/// The instrument's face, which pages sit on directly.
+pub fn panel() -> ui.Color { rgb(0x202223) }
+pub fn sidebar_bg() -> ui.Color { rgb(0x191B1C) }
+/// Recessed areas that hold live data: chart strips, tables, bar tracks.
+pub fn well() -> ui.Color { rgb(0x121414) }
+pub fn raised() -> ui.Color { rgb(0x2E3132) }
+pub fn text() -> ui.Color { rgb(0xECEEEC) }
+pub fn secondary() -> ui.Color { rgb(0xAEB3B1) }
+pub fn muted() -> ui.Color { rgb(0x8F9593) }
+/// Rules on a well.
+pub fn ruling() -> ui.Color { rgb(0x272A2A) }
+pub fn outline() -> ui.Color { rgb(0x4A4F4E) }
+/// The blue-green of a fluorescent display tube. Only for the trace that matters most and "Live".
+pub fn accent() -> ui.Color { rgb(0x5FD4C4) }
+pub fn warn() -> ui.Color { rgb(0xE5B454) }
+pub fn bad() -> ui.Color { rgb(0xF0727A) }
+
+pub const SIDEBAR_W: f32 = 232.0
+pub const PAGE_PAD: f32 = 28.0
+
+/// The slot `main` loads B612 into. Its digits share one width, so columns of figures line up.
+/// The toolkit draws the system's sans-serif when the slot is empty.
+pub const FACE: u8 = ui.FACE_USER
+
+pub const SMALL_PT: f32 = 13.0
+pub const BODY_PT: f32 = 14.5
+const HEADING_PT: f32 = 17.0
+const TITLE_PT: f32 = 24.0
+const FIGURE_PT: f32 = 30.0
+
+/// Interned text styles, valid for the frame that made them.
+@derive(Copy)
+pub struct Look {
+    pub title: ui.StyleId
+    pub heading: ui.StyleId
+    pub figure: ui.StyleId
+    pub rate: ui.StyleId
+    pub body: ui.StyleId
+    pub dim: ui.StyleId
+    pub small: ui.StyleId
+    pub small_center: ui.StyleId
+    pub small_right: ui.StyleId
+    pub num: ui.StyleId
+    pub num_dim: ui.StyleId
+}
+
+priv fn ink(mut v: ui.View<Msg>, pt: f32, align: ui.TextAlign, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.aligned(pt, FACE, align), color: .Some(color) })
+}
+
+pub fn Look.new(mut v: ui.View<Msg>) -> Look {
+    Look {
+        title: ink(mut v, TITLE_PT, .Left, text())
+        heading: ink(mut v, HEADING_PT, .Left, text())
+        figure: ink(mut v, FIGURE_PT, .Left, text())
+        rate: ink(mut v, 21.0, .Left, text())
+        body: ink(mut v, BODY_PT, .Left, text())
+        dim: ink(mut v, BODY_PT, .Left, secondary())
+        small: ink(mut v, SMALL_PT, .Left, secondary())
+        small_center: ink(mut v, SMALL_PT, .Center, secondary())
+        small_right: ink(mut v, SMALL_PT, .Right, secondary())
+        num: ink(mut v, BODY_PT, .Right, text())
+        num_dim: ink(mut v, BODY_PT, .Right, secondary())
+    }
+}
+
+/// How many characters fit in `width`, taking B612's average advance as 0.55 em.
+priv fn room(width: f32, pt: f32) -> u64 { std.num.max((width / (pt * 0.55)).to_u64(), 3) }
+
+/// Drops characters `head` to `n - tail` of `s` for an ellipsis.
+priv fn elide(s: str, n: u64, head: u64, tail: u64) -> str {
+    let out = ""
+    let i: u64 = 0
+    for c in std.text.chars(s) {
+        if i < head || i >= n - tail { std.text.push_char(mut out, c) }
+        if i == head { out.push("…") }
+        i += 1
+    }
+    out
+}
+
+/// Shortens `s` to about `width`, keeping its start.
+pub fn fit(s: str, width: f32, pt: f32) -> str {
+    let n = std.text.char_count(s)
+    let most = room(width, pt)
+    if n <= most { s.clone() } else { elide(s, n, most - 1, 0) }
+}
+
+/// Shortens `s` to about `width`, keeping both ends: device paths differ at the end.
+pub fn fit_middle(s: str, width: f32, pt: f32) -> str {
+    let n = std.text.char_count(s)
+    let most = room(width, pt)
+    if n <= most { return s.clone() }
+    let head = (most - 1) / 3
+    elide(s, n, head, most - 1 - head)
+}
+
+/// A small word with a coloured dot; the word carries the meaning.
+pub fn tag(mut v: ui.View<Msg>, key: str, label: str, color: ui.Color, look: Look) {
+    v.row(key, ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        let dot = v.style(ui.Style { bg: .Some(color), radius: 4.0 })
+        v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: dot })
+        v.text("label", label, look.small)
+    }
+}
+
+pub fn level_tag(mut v: ui.View<Msg>, l: Level, look: Look) {
+    match l {
+        .Normal => {}
+        .High => tag(mut v, "level", "High", warn(), look)
+        .Critical => tag(mut v, "level", "Critical", bad(), look)
+    }
+}
+
+/// The recessed strip traces are drawn on, rounded as one piece however many lanes it holds. The
+/// pointer reads every lane at once, since they share a clock.
+pub fn strip_well(mut v: ui.View<Msg>, w: f32, body: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(ui.Style { bg: .Some(well()), radius: 4.0, clip_children: true })
+    v.col("strips", ui.Box { w: .Fixed(w), style: st }) { mut v => body(mut v) }
+    v.on_input { move e =>
+        match e.kind {
+            .Move => .Send(.Point { along: (e.x / (w - PEN_W)).clamp(0.0, 1.0).to_f64() })
+            .Leave => .Send(.Unpoint)
+            _ => .Pass
+        }
+    }
+}
+
+/// A usage bar. `percent` of `.None` draws the empty track.
+pub fn bar(mut v: ui.View<Msg>, key: str, width: f32, percent: Option<f64>, l: Level) {
+    let color = match l { .Normal => secondary(), .High => warn(), .Critical => bad() }
+    let track = v.style(ui.Style { bg: .Some(well()), radius: 3.0, clip_children: true })
+    let fill = v.style(ui.Style { bg: .Some(color) })
+    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(12.0), style: track }) { mut v =>
+        if percent is .Some(p) {
+            let w = width * (p / 100.0).clamp(0.0, 1.0).to_f32()
+            if w > 0.5 { v.rect("fill", ui.Box { w: .Fixed(w), h: .Fill, style: fill }) }
+        }
+    }
+}
+
+/// Rows needed for `n` items, `per_row` to a row.
+pub fn rows_of(n: u64, per_row: u64) -> u64 { (n + per_row - 1) / per_row }
+
+/// A heading with its content close under it.
+pub fn section(mut v: ui.View<Msg>, key: str, w: f32, title: str, look: Look, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(24.0), align: .Center }) { mut v => v.text("title", title, look.heading) }
+        body(mut v)
+    }
+}
+
+/// A label with its value beside it.
+pub fn fact(mut v: ui.View<Msg>, key: str, label: str, value: str, look: Look) {
+    v.row(key, ui.Box { gap: 16.0, align: .Center, min_h: 28.0 }) { mut v =>
+        v.text_box("label", label, .Fixed(208.0), .Hug, look.dim)
+        v.text_box("value", value, .Fill, .Hug, look.body)
+    }
+}
+
+/// What a page shows in place of figures it couldn't read.
+pub fn problem(mut v: ui.View<Msg>, what: str, e: syspulse.core.CollectError, look: Look) {
+    v.col("problem", ui.Box { gap: 8.0 }) { mut v =>
+        tag(mut v, "tag", e.label(), warn(), look)
+        v.text("why", what, look.dim)
+    }
+}
+
+/// A button; `on` marks the chosen one of a group.
+pub fn choice(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(if on { raised() } else { panel() })
+        hover_bg: .Some(raised())
+        border_w: 1.0
+        border: .Some(if on { secondary() } else { outline() })
+        radius: 6.0
+        pad: ui.Insets.xy(16.0, 8.0)
+        color: .Some(if on { text() } else { secondary() })
+        hover_color: .Some(text())
+        font: ui.Font.aligned(BODY_PT, FACE, .Center)
+    })
+    v.button_box(key, label, .Hug, .Fixed(36.0), st, move msg)
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}

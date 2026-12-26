@@ -1,0 +1,170 @@
+/// Per-process figures from `/proc/<pid>/stat`.
+namespace syspulse.core
+
+@derive(Eq, Show)
+pub struct ProcessStat {
+    pub pid: u64
+    pub name: str
+    /// The kernel's state letter: R running, S sleeping, D uninterruptible, Z zombie, ...
+    pub state: u8
+    /// `utime + stime` in clock ticks.
+    pub ticks: u64
+    /// Boot-relative start time; with the PID it identifies a process across PID reuse.
+    pub started: u64
+    pub rss_pages: u64
+}
+
+/// Bytes per second over TCP.
+@derive(Copy, Eq, Show)
+pub struct NetUse { pub rx: f64, pub tx: f64 }
+
+pub struct ProcessInfo {
+    pub pid: u64
+    /// Boot-relative start time, to tell a process from a later one with the same PID.
+    pub started: u64
+    pub name: str
+    pub user: Option<str>
+    pub state: u8
+    /// Share of one CPU: 100 is one core fully busy, so a threaded process can exceed 100.
+    /// `.None` the first time a process is seen.
+    pub cpu: Option<f64>
+    /// Resident set size in bytes. Shared pages count in every process that maps them.
+    pub memory: u64
+    /// `.None` for other users' processes, whose open files the kernel keeps private, and the first
+    /// time a process is seen.
+    pub net: Option<NetUse> = .None
+    /// Share of its busiest graphics engine. `.None` when it has no graphics card open.
+    pub gpu: Option<f64> = .None
+}
+
+pub struct ProcessList {
+    pub items: Vec<ProcessInfo>
+    /// Processes that could not be read, not counting ones that had simply exited.
+    pub unreadable: u64
+}
+
+/// The command name is in parentheses and may itself hold spaces and parentheses, so it ends at
+/// the *last* `)`; the numeric fields are only split after it.
+pub fn parse_process_stat(text: str) -> ProcessStat fails { CollectError } {
+    let open = text.find("(") catch { NotFound { .. } => fail CollectError.Parse }
+    let close: u64 = text.len()
+    while close > 0 && text.byte(close - 1) != ')' { close -= 1 }
+    if close <= open + 1 { fail CollectError.Parse }
+    let pid = number(text[..open].trim())?
+    let f = std.text.words_views(text[close..])
+    // `f[0]` is field 3 of proc_pid_stat(5), so field N is `f[N - 3]`.
+    if f.len() < 22 || f[0].len() != 1 { fail CollectError.Parse }
+    let utime = number(f[11])?
+    let stime = number(f[12])?
+    ProcessStat {
+        pid
+        name: text[(open + 1)..(close - 1)].clone()
+        state: f[0].byte(0)
+        ticks: utime + stime
+        started: number(f[19])?
+        rss_pages: number(f[21])?
+    }
+}
+
+pub fn state_label(state: u8) -> str {
+    match state {
+        'R' => "Running"
+        'S' => "Sleeping"
+        'D' => "Disk wait"
+        'Z' => "Zombie"
+        'T' => "Stopped"
+        't' => "Traced"
+        'I' => "Idle"
+        'X' => "Dead"
+        _ => "Unknown"
+    }
+}
+
+/// `100 * cpu seconds used / wall seconds elapsed`, clamped to what `cpus` cores could deliver
+/// (tick rounding can overshoot on short intervals).
+pub fn process_percent(before: u64, after: u64, elapsed_ns: u64, hz: u64, cpus: u64) -> Option<f64> {
+    if after < before || elapsed_ns == 0 || hz == 0 { return .None }
+    let seconds = elapsed_ns.to_f64() / 1_000_000_000.0
+    let used = (after - before).to_f64() / hz.to_f64()
+    .Some(std.num.min(used * 100.0 / seconds, std.num.max(cpus, 1).to_f64() * 100.0))
+}
+
+/// The real UID from `/proc/<pid>/status`.
+pub fn parse_uid(status: str) -> Option<u64> {
+    for line in std.text.lines_views(status) {
+        if !line.starts_with("Uid:") { continue }
+        let f = std.text.words_views(line)
+        if f.len() < 2 { return .None }
+        return (try std.num.parse_u64(f[1])).ok()
+    }
+    .None
+}
+
+/// UID to login name from `/etc/passwd`. Users from NSS services such as LDAP aren't in it.
+pub fn parse_passwd(text: str) -> Map<u64, str> {
+    let out: Map<u64, str> = Map.new()
+    for line in text.lines() {
+        let f = line.split(":")
+        if f.len() < 3 || line.starts_with("#") { continue }
+        if (try std.num.parse_u64(f[2])).ok() is .Some(uid) && !out.contains(uid) {
+            out.insert(uid, f[0].clone())
+        }
+    }
+    out
+}
+
+@derive(Copy, Eq, Show)
+pub enum SortKey { Pid, Name, User, Cpu, Memory, State, Down, Up }
+
+@derive(Copy, Eq)
+pub struct SortOrder {
+    pub key: SortKey = .Cpu
+    pub descending: bool = true
+}
+
+pub fn ProcessInfo.down(p: ProcessInfo) -> Option<f64> { if p.net is .Some(n) { .Some(n.rx) } else { .None } }
+pub fn ProcessInfo.up(p: ProcessInfo) -> Option<f64> { if p.net is .Some(n) { .Some(n.tx) } else { .None } }
+
+priv fn compare_text(a: str, b: str) -> Ordering { std.text.lower(a).cmp(std.text.lower(b)) }
+
+/// Figures sort with the unknown ones below zero.
+priv fn compare_figure(x: f64, y: f64) -> Ordering { if x < y { .Less } else if x > y { .Greater } else { .Equal } }
+
+priv fn compare_key(a: ProcessInfo, b: ProcessInfo, key: SortKey) -> Ordering {
+    match key {
+        .Pid => a.pid.cmp(b.pid)
+        .Name => compare_text(a.name, b.name)
+        .User => compare_text(a.user ?? "", b.user ?? "")
+        .Memory => a.memory.cmp(b.memory)
+        .State => a.state.cmp(b.state)
+        .Cpu => compare_figure(a.cpu ?? -1.0, b.cpu ?? -1.0)
+        .Down => compare_figure(a.down() ?? -1.0, b.down() ?? -1.0)
+        .Up => compare_figure(a.up() ?? -1.0, b.up() ?? -1.0)
+    }
+}
+
+priv fn flip(o: Ordering) -> Ordering {
+    match o { .Less => .Greater, .Greater => .Less, .Equal => .Equal }
+}
+
+/// Indices into `items` that match `query` (name, PID or user, ignoring case), in `order`.
+/// Ties break on memory and then PID, so rows don't jump about between refreshes.
+pub fn select(items: Vec<ProcessInfo>, query: str, order: SortOrder) -> Vec<u64> {
+    let needle = std.text.lower(query.trim())
+    let out: Vec<u64> = []
+    for i in 0..items.len() {
+        let p = items[i]
+        let hit = needle.is_empty() || std.text.lower(p.name).contains(needle)
+            || "${p.pid}".contains(needle) || std.text.lower(p.user ?? "").contains(needle)
+        if hit { out.push(i) }
+    }
+    out.sort_by { a, b =>
+        let first = compare_key(items[a], items[b], order.key)
+        let main = if order.descending { flip(first) } else { first }
+        if !(main is .Equal) { main } else {
+            let by_memory = items[b].memory.cmp(items[a].memory)
+            if !(by_memory is .Equal) { by_memory } else { items[a].pid.cmp(items[b].pid) }
+        }
+    }
+    out
+}

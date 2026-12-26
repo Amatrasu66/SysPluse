@@ -1,0 +1,367 @@
+/// The window without a window: the same `draw` and `update` over a headless scene.
+namespace syspulse.app
+
+priv fn proc(pid: u64, name: str, cpu: f64, memory: u64) -> syspulse.core.ProcessInfo {
+    syspulse.core.ProcessInfo {
+        pid, started: 5, name: name.clone(), user: .Some("ada"), state: 'S', cpu: .Some(cpu), memory
+        net: .Some(syspulse.core.NetUse { rx: cpu * 1024.0, tx: 0.0 }), gpu: if pid == 42 { .Some(12.5) } else { .None }
+    }
+}
+
+priv fn iface(name: str, state: str, rx: Option<f64>) -> syspulse.core.InterfaceMetrics {
+    syspulse.core.InterfaceMetrics { name: name.clone(), rx_total: 1000, tx_total: 500, rx_rate: rx, tx_rate: rx, state: state.clone() }
+}
+
+priv const GIB: u64 = 1_073_741_824
+
+priv fn reading(seq: u64, cpu: Option<f64>) -> syspulse.core.Snapshot {
+    syspulse.core.Snapshot {
+        seq, at_ns: seq * 2_000_000_000, took_ns: 1000
+        cpu: .Ok(syspulse.core.CpuMetrics { percent: cpu, cores: [syspulse.core.CoreUse { id: 0, percent: cpu }, syspulse.core.CoreUse { id: 1, percent: cpu }], mhz: .Some(2300) })
+        memory: .Ok(syspulse.core.MemoryMetrics {
+            total: 16 * GIB, available: 12 * GIB, used: 4 * GIB, free: 9 * GIB, cached: 3 * GIB, swap_total: 0, swap_used: 0, estimated: false
+        })
+        network: .Ok(syspulse.core.NetworkMetrics { interfaces: [iface("eth0", "down", .Some(0.0)), iface("wlan0", "up", .Some(2048.0))], primary: .Some("wlan0") })
+        storage: .Ok([
+            syspulse.core.FilesystemInfo {
+                mount: syspulse.core.Mount { device: "/dev/sda2", point: "/", kind: "ext4" }
+                usage: .Known(syspulse.core.Capacity { total: 100 * GIB, used: 93 * GIB, available: 7 * GIB })
+            }
+            syspulse.core.FilesystemInfo { mount: syspulse.core.Mount { device: "nas:/x", point: "/mnt/nas", kind: "nfs4" }, usage: .Remote }
+        ])
+        processes: .Ok(syspulse.core.ProcessList { items: [proc(1, "init", 0.0, 9), proc(42, "firefox", 31.0, 900), proc(7, "kitty", 2.0, 80)], unreadable: 0 })
+        system: .Ok(syspulse.core.SystemMetrics { uptime_s: 3700, load: .Some((0.5, 0.25, 0.1)) })
+        disks: .Ok([syspulse.core.DiskActivity { name: "sda", model: .Some("Tidy SSD"), read_total: GIB, written_total: 2 * GIB, read_rate: .Some(3145728.0), write_rate: .Some(0.0), busy: .Some(4.0) }])
+        gpus: [syspulse.core.Gpu { slot: "0000:00:02.0", name: "Intel HD Graphics 520", driver: "i915", busy: cpu, source: .Programs, mhz: .Some(450), max_mhz: .Some(1000), memory_used: .None, memory_total: .None }]
+        sensors: syspulse.core.Sensors {
+            temperatures: [
+                syspulse.core.Temperature { label: "CPU, Package id 0", celsius: 61.0, critical: .Some(100.0) }
+                syspulse.core.Temperature { label: "NVMe drive, Composite", celsius: 38.0, critical: .None }
+            ]
+            fans: [syspulse.core.Fan { label: "ThinkPad", rpm: 2900 }]
+        }
+        batteries: [syspulse.core.Battery { name: "BAT0", percent: 64.0, charge: .Discharging, watts: .Some(9.5), seconds: .Some(7500), health: .Some(81.0), cycles: .Some(312) }]
+        sockets: .Ok(())
+    }
+}
+
+priv fn host() -> syspulse.core.HostInfo {
+    syspulse.core.HostInfo { hostname: .Some("box"), kernel: .Some("6.1"), arch: .Some("x86_64"), distro: .Some("Arch Linux"), cpu_model: .Some("i5") }
+}
+
+priv fn failed(e: syspulse.core.CollectError) -> syspulse.core.Snapshot {
+    syspulse.core.Snapshot {
+        seq: 1, at_ns: 0, took_ns: 0, cpu: .Err(e), memory: .Err(e), network: .Err(e), storage: .Err(e), processes: .Err(e), system: .Err(e)
+        disks: .Err(e), gpus: [], sensors: syspulse.core.Sensors { temperatures: [], fans: [] }, batteries: [], sockets: .Err(e)
+    }
+}
+
+/// Draws `s` at `w` by `h` and returns every string on screen, run together.
+priv fn screen(s: State, w: f32, h: f32) -> str {
+    let scene = ui.Scene.open<Msg>(4096, w, h)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    std.text.from_utf8_lossy(scene.slab.v.decl.bytes)
+}
+
+test "every page draws before the first reading, and says it is waiting" {
+    let s = State.new(host())
+    for p in PAGES {
+        s.page = p
+        let text = screen(s, 1180.0, 760.0)
+        assert text.contains(p.title())
+        assert text.contains("Starting")
+        if p != .Settings && p != .Alerts { assert text.contains("Collecting the first readings") }
+    }
+}
+
+test "every page draws a full reading at the default, a small and a television size" {
+    let s = State.new(host())
+    s.receive(reading(1, .None))
+    s.receive(reading(2, .Some(37.5)))
+    s.receive(reading(3, .Some(41.0)))
+    s.now_ns = 6_100_000_000
+    let expect: [(Page, [str; 3]); 10] = [
+        (.Overview, ["41.0%", "Arch Linux", "firefox"])
+        (.Cpu, ["41.0%", "CPU 1", "2300 MHz"])
+        (.Memory, ["25.0%", "Reclaimable cache", "MemAvailable"])
+        (.Processes, ["42", "firefox", "31.0%"])
+        (.Storage, ["93.0%", "Network mount", "3.0 MiB/s read"])
+        (.Network, ["2.0 KiB/s", "Through wlan0", "31.0 KiB/s"])
+        (.Gpu, ["Intel HD Graphics 520", "12.5%", "450 MHz, up to 1000 MHz"])
+        (.Sensors, ["61 °C", "2900 rpm", "Discharging at 9.5 W, 2 h 5 min until empty"])
+        (.Alerts, ["Hottest sensor", "Send a test", "/ is nearly full"])
+        (.Settings, ["5 seconds", VERSION, "MIT"])
+    ]
+    for (page, words) in expect {
+        s.page = page
+        for (w, h) in [(1180.0f32, 760.0f32), (760.0, 480.0), (1920.0, 1080.0)] {
+            let text = screen(s, w, h)
+            assert text.contains("Live, every 2 s")
+            for word in words { assert text.contains(word) }
+        }
+    }
+}
+
+test "a source that can't be read is named, never drawn as zero" {
+    let s = State.new(host())
+    s.receive(failed(.Denied))
+    for p in PAGES {
+        s.page = p
+        let text = screen(s, 1180.0, 760.0)
+        if p == .Gpu { assert text.contains("No graphics card was found") }
+        else if p == .Sensors { assert text.contains("reports no temperatures") && text.contains("no battery") }
+        else if p != .Settings && p != .Alerts { assert text.contains("Permission denied") }
+        assert !text.contains("0.0%")
+    }
+    assert peak_text(s, s.cpu, .Percent).is_none() && peak_text(s, s.memory, .Percent).is_none()
+}
+
+test "the header tells live, paused and stalled apart" {
+    let s = State.new(host())
+    assert s.status() == .Starting
+    s.receive(reading(1, .None))
+    s.now_ns = 4_000_000_000
+    assert s.status() == .Live && s.age_s() == 2
+    s.now_ns = 12_000_000_000
+    assert s.status() == .Stale
+    assert screen(s, 1180.0, 760.0).contains("Not updating, last read 10 s ago")
+    update(mut s, .TogglePause)
+    assert s.status() == .Paused
+    let text = screen(s, 1180.0, 760.0)
+    assert text.contains("Resume") && text.contains("Paused, last read 10 s ago")
+}
+
+priv fn on_test(mut s: State, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    update(mut s, move m)
+    move cmds
+}
+
+test "clicking and typing drive the process table" {
+    let s = State.new(host())
+    s.receive(reading(1, .Some(5.0)))
+    let scene = ui.Scene.open<Msg>(4096, 1180.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Activate { id: ui.key("root").child("sidebar").child("Processes").child("go") }, draw, on_test)
+    assert s.page == .Processes
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let head = ui.key("root").child("main").child("processes").child("table").child("head")
+    scene.input_with(mut s, .Activate { id: head.child("Name") }, draw, on_test)
+    assert s.order.key == .Name && !s.order.descending
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Activate { id: head.child("Name") }, draw, on_test)
+    assert s.order.descending
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Focus { id: search_id() }, draw, on_test)
+    scene.input_with(mut s, .Commit { text: "fire" }, draw, on_test)
+    assert s.query == "fire"
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let text = std.text.from_utf8_lossy(scene.slab.v.decl.bytes)
+    assert text.contains("1 of 3 processes") && text.contains("firefox") && text.contains("ada") && text.contains("Sleeping") && !text.contains("kitty")
+}
+
+test "the process table always fits, and never gives up its figures" {
+    for (w, count) in [(472.0f32, 4u64), (623.0, 4), (624.0, 6), (735.0, 6), (736.0, 7), (839.0, 7), (840.0, 8), (1632.0, 8)] {
+        let used = 2.0 * ROW_PAD - CELL_GAP
+        let figures: u64 = 0
+        let columns = columns_for(w)
+        for c in columns {
+            used += c.width + CELL_GAP
+            if c.key == .Name { assert c.width >= NAME_MIN }
+            if c.key == .Cpu || c.key == .Memory { figures += 1 }
+        }
+        assert used <= w && figures == 2
+        assert columns.len() == count
+    }
+}
+
+priv fn text_on(scene: ui.Scene<Msg>) -> str { std.text.from_utf8_lossy(scene.slab.v.decl.bytes) }
+
+test "pointing at a strip reads out that moment on every lane, and leaving puts the clock back" {
+    let s = State.new(host())
+    for i in 1..61u64 { s.receive(reading(i, .Some(i.to_f64()))) }
+    let scene = ui.Scene.open<Msg>(4096, 1180.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert !text_on(scene).contains("Down 2.0 KiB/s")
+    // Three quarters along 240 s is 60 s before the newest reading, which is number 60 of 2 s each.
+    let strip_x = SIDEBAR_W + PAGE_PAD + 176.0 + COLUMN_GAP
+    let strip_w = Columns.new(1180.0 - SIDEBAR_W - 2.0 * PAGE_PAD).strip
+    scene.input_with(mut s, .Move { x: strip_x + (strip_w - PEN_W) * 0.75, y: 200.0 }, draw, on_test)
+    assert s.pointer.is_some()
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let text = text_on(scene)
+    assert text.contains("30.0%") && text.contains("25.0%") && text.contains("Down 2.0 KiB/s") && text.contains("60 s ago")
+    scene.input_with(mut s, .Move { x: 40.0, y: 600.0 }, draw, on_test)
+    assert s.pointer.is_none()
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert text_on(scene).contains("4 min ago")
+}
+
+test "pointing where nothing was recorded reads out nothing" {
+    let s = State.new(host())
+    s.receive(reading(1, .Some(5.0)))
+    update(mut s, .Point { along: 0.2 })
+    assert s.pointed().is_none()
+    update(mut s, .Point { along: 1.0 })
+    assert s.pointed() == .Some(0)
+}
+
+test "ending a process takes a choice and a yes" {
+    let s = State.new(host())
+    s.receive(reading(1, .Some(5.0)))
+    s.page = .Processes
+    let scene = ui.Scene.open<Msg>(4096, 1180.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let page = ui.key("root").child("main").child("processes")
+    scene.input_with(mut s, .Activate { id: page.child("table").child("rows").index(42) }, draw, on_test)
+    let .Some(chosen) = s.target else { assert false; return }
+    assert chosen.pid == 42 && chosen.started == 5 && chosen.asking.is_none()
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert text_on(scene).contains("firefox, PID 42")
+    scene.input_with(mut s, .Activate { id: page.child("target").child("kill") }, draw, on_test)
+    assert s.target is .Some(t) && t.asking == .Some(.Kill)
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert text_on(scene).contains("Force stop firefox, PID 42?")
+    scene.input_with(mut s, .Activate { id: page.child("target").child("no") }, draw, on_test)
+    assert s.target is .Some(t) && t.asking.is_none()
+
+    // A refusal is explained, and a PID that now belongs to something else counts as ended.
+    s.target = .Some(Target { pid: 42, started: 5, name: "firefox", sent: .Some(.Err(.Denied)) })
+    assert screen(s, 1180.0, 760.0).contains("You don't have permission to end it")
+    s.target = .Some(Target { pid: 42, started: 4, name: "firefox", sent: .Some(.Ok(.End)) })
+    assert screen(s, 1180.0, 760.0).contains("firefox, PID 42 has ended")
+    update(mut s, .Deselect)
+    assert s.target.is_none()
+}
+
+test "alerts are listed, and only sent when wanted" {
+    let s = State.new(host())
+    s.receive(reading(1, .Some(5.0)))
+    assert s.log.len() == 1 && s.log[0].notice.title == "/ is nearly full" && s.outbox.len() == 1
+    s.receive(reading(2, .Some(5.0)))
+    assert s.log.len() == 1 && s.watch.active() == 1
+    let quiet = State.new(host())
+    update(mut quiet, .SetNotify { on: false })
+    quiet.receive(reading(1, .Some(5.0)))
+    assert quiet.log.len() == 1 && quiet.outbox.is_empty()
+    update(mut quiet, .SetRule { kind: .Storage, rule: syspulse.core.AlertRule { on: false, limit: 90 } })
+    quiet.receive(reading(2, .Some(5.0)))
+    assert quiet.watch.active() == 0
+}
+
+test "limit buttons stay inside the range" {
+    assert steps(97, (50, 100)) == (92, 100)
+    assert steps(52, (50, 100)) == (50, 57)
+    assert steps(5, (5, 50)) == (5, 10)
+}
+
+test "remembered choices come back" {
+    let s = State.new(host())
+    update(mut s, .Interval { seconds: 5 })
+    update(mut s, .Sort { key: .Down })
+    update(mut s, .Pick { name: "eth0" })
+    update(mut s, .SetRule { kind: .Battery, rule: syspulse.core.AlertRule { on: false, limit: 25 } })
+    let next = State.new(host())
+    next.restore(syspulse.core.parse_settings(syspulse.core.settings_text(s.settings())))
+    assert next.settings() == s.settings() && next.interval_s == 5 && next.order.key == .Down
+}
+
+test "heat is judged by the sensor's own limit" {
+    assert heat_level(syspulse.core.Temperature { label: "a", celsius: 72.0, critical: .Some(80.0) }) == .High
+    assert heat_level(syspulse.core.Temperature { label: "a", celsius: 72.0, critical: .None }) == .Normal
+    assert heat_level(syspulse.core.Temperature { label: "a", celsius: 95.0, critical: .None }) == .Critical
+}
+
+test "sorting starts with the useful end and flips on a second click" {
+    let s = State.new(host())
+    update(mut s, .Sort { key: .Memory })
+    assert s.order.descending
+    update(mut s, .Sort { key: .Pid })
+    assert !s.order.descending
+    update(mut s, .Sort { key: .Pid })
+    assert s.order.descending
+}
+
+priv fn shown_name(s: State) -> str { if s.interface() is .Some(i) { i.name } else { "" } }
+
+test "the shown interface is the pick, then the default route, then one that is up" {
+    let s = State.new(host())
+    assert s.interface().is_none()
+    s.receive(reading(1, .None))
+    assert shown_name(s) == "wlan0"
+    update(mut s, .Pick { name: "eth0" })
+    assert shown_name(s) == "eth0"
+    // A picked interface that has gone away doesn't leave the page empty.
+    update(mut s, .Pick { name: "usb0" })
+    assert shown_name(s) == "wlan0"
+}
+
+test "histories stay bounded and line up however long it runs" {
+    let s = State.new(host())
+    for i in 1..400u64 { s.receive(reading(i, .Some(i.to_f64() / 10.0))) }
+    assert s.cpu.len() == syspulse.core.HISTORY_CAP && s.times.len() == syspulse.core.HISTORY_CAP
+    assert s.nets.len() == 2 && s.nets[0].into.len() == syspulse.core.HISTORY_CAP && s.disks.out.len() == syspulse.core.HISTORY_CAP && s.gpus[0].busy.len() == syspulse.core.HISTORY_CAP
+    assert s.cpu.at(s.cpu.len() - 1) == .Some(39.9)
+    update(mut s, .TogglePause)
+    assert s.cpu.at(s.cpu.len() - 1) == .None
+    s.page = .Network
+    assert screen(s, 1180.0, 760.0).contains("Paused")
+}
+
+test "every page keeps the other readings in view" {
+    let s = State.new(host())
+    s.receive(reading(1, .Some(41.0)))
+    s.page = .Settings
+    let text = screen(s, 1180.0, 760.0)
+    for figure in ["41.0%", "25.0%", "93.0%"] { assert text.contains(figure) }
+}
+
+test "levels start exactly at their thresholds" {
+    let cases: [(f64, Level); 4] = [(84.9, .Normal), (85.0, .High), (94.9, .High), (95.0, .Critical)]
+    for (percent, level) in cases { assert cpu_reading(reading(1, .Some(percent))).level == level }
+    assert cpu_reading(reading(1, .None)).level == .Normal
+}
+
+test "a peak is the highest reading and how long ago it was" {
+    let s = State.new(host())
+    assert peak_text(s, s.cpu, .Percent).is_none()
+    for x in [5.0f64, 80.5, 12.0] { s.receive(reading(s.times.len() + 1, .Some(x))) }
+    assert peak_text(s, s.cpu, .Percent) == .Some("Peak 80.5%, 2 s ago")
+    s.receive(reading(4, .Some(80.5)))
+    assert peak_text(s, s.cpu, .Percent) == .Some("Peak 80.5%, just now")
+}
+
+test "rate axes step 1, 2, 5 in binary units" {
+    assert nice_rate(0.0) == 10240.0
+    assert nice_rate(11000.0) == 20480.0
+    assert nice_rate(600.0 * 1024.0) == 1048576.0
+    assert nice_rate(3.0 * 1048576.0) == 5.0 * 1048576.0
+}
+
+test "long names keep what tells them apart" {
+    // 10 pt text takes 5.5 pt a character.
+    assert fit("short", 61.0, 10.0) == "short"
+    assert fit("a-very-long-name", 49.0, 10.0) == "a-very-…"
+    assert fit("ééééé", 25.0, 10.0) == "ééé…"
+    assert fit_middle("/dev/mapper/luks-0f3a", 1000.0, 10.0) == "/dev/mapper/luks-0f3a"
+    assert fit_middle("/dev/mapper/luks-0f3a9c71-root", 80.0, 10.0) == "/dev…9c71-root"
+}
+
+test "the ui package's layout linter finds nothing to complain about on any page" {
+    let s = State.new(host())
+    for i in 1..200u64 { s.receive(reading(i, .Some(i.to_f64() / 10.0))) }
+    let found = ""
+    for page in PAGES {
+        for (w, h) in [(1180.0f32, 760.0f32), (760.0, 480.0), (1920.0, 1080.0)] {
+            s.page = page
+            let scene = ui.Scene.open<Msg>(4096, w, h)
+            let sh = ui.FakeShell {}
+            let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+            for f in ui.lint_layout(scene, ui.LayoutLintConfig {}) { found.push("${page.title()} at $w: ${f.rule} ${f.detail}\n") }
+        }
+    }
+    assert found == ""
+}

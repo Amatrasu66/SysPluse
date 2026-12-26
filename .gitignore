@@ -8,6 +8,7 @@
 
 # Official Blood packages fetched by tools/fetch-blood-ui.sh (pinned commit)
 /pkg/
+/.fetch-blood.*/
 
 # Editors, environment, logs
 *.swp
@@ -19,3 +20,4 @@
 .env.*
 *.log
 .claude/settings.local.json
+/.deps/

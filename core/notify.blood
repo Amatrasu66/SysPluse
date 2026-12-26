@@ -1,0 +1,221 @@
+/// Desktop notifications, sent straight to the session's D-Bus. Only the two calls this needs:
+/// `Hello`, then `org.freedesktop.Notifications.Notify`.
+namespace syspulse.core
+
+@derive(Eq, Show)
+pub struct Notice {
+    pub title: str
+    pub body: str
+    pub critical: bool
+}
+
+@derive(Copy, Eq, Show)
+pub enum NotifyError {
+    /// There is no session bus to talk to.
+    NoBus
+    /// The bus is there, but no notification service answered.
+    NoService
+    Io
+}
+
+pub fn NotifyError.label(e: NotifyError) -> str {
+    match e {
+        .NoBus => "No desktop session bus was found"
+        .NoService => "No notification service is running"
+        .Io => "The desktop session bus didn't answer"
+    }
+}
+
+/// The socket name of the first Unix address in a D-Bus address list, ready for `sun_path`.
+pub fn parse_bus_address(text: str) -> Option<str> {
+    for one in text.split(";") {
+        if !one.starts_with("unix:") { continue }
+        let pairs = one[5..].clone().split(",")
+        for pair in pairs {
+            if pair.starts_with("path=") { return .Some(pair[5..].clone()) }
+            // An abstract name starts with a NUL in place of a path.
+            if pair.starts_with("abstract=") { return .Some("\0${pair[9..]}") }
+        }
+    }
+    .None
+}
+
+/// Pads to a multiple of `n`, as every D-Bus type is aligned within its message.
+priv fn pad(mut b: std.bytes.Bytes, n: u64) { while b.len() % n != 0 { b.push_byte(0) } }
+
+priv fn put_str(mut b: std.bytes.Bytes, s: str) {
+    pad(mut b, 4)
+    b.push_u32_le(s.len().to_u32())
+    b.push_str(s)
+    b.push_byte(0)
+}
+
+priv fn put_signature(mut b: std.bytes.Bytes, s: str) {
+    b.push_byte(s.len().to_u8())
+    b.push_str(s)
+    b.push_byte(0)
+}
+
+/// What a method call is addressed to, with the signature of its arguments.
+priv struct Method { service: str, path: str, member: str, signature: str }
+
+/// A method call with `body` already marshalled. Both services name their interface after themselves.
+priv fn call(serial: u32, to: Method, body: std.bytes.Bytes) -> std.bytes.Bytes {
+    let fields = std.bytes.Bytes.new()
+    for (code, kind, value) in [(1u8, "o", to.path.clone()), (2, "s", to.service.clone()), (3, "s", to.member.clone()), (6, "s", to.service.clone())] {
+        pad(mut fields, 8)
+        fields.push_byte(code)
+        put_signature(mut fields, kind)
+        put_str(mut fields, value)
+    }
+    if !to.signature.is_empty() {
+        pad(mut fields, 8)
+        fields.push_byte(8)
+        put_signature(mut fields, "g")
+        put_signature(mut fields, to.signature)
+    }
+    let out = std.bytes.Bytes.new()
+    // Little-endian, method call, no flags, protocol version 1.
+    out.push_byte('l')
+    for b in [1u8, 0, 1] { out.push_byte(b) }
+    out.push_u32_le(body.len().to_u32())
+    out.push_u32_le(serial)
+    out.push_u32_le(fields.len().to_u32())
+    out.push_bytes(fields)
+    pad(mut out, 8)
+    out.push_bytes(body)
+    out
+}
+
+/// Notification bodies may be read as markup.
+priv fn plain(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+
+pub fn hello_message() -> std.bytes.Bytes {
+    call(1, Method { service: "org.freedesktop.DBus", path: "/org/freedesktop/DBus", member: "Hello", signature: "" }, std.bytes.Bytes.new())
+}
+
+pub fn notify_message(n: Notice) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    put_str(mut b, "SysPulse")
+    b.push_u32_le(0)
+    put_str(mut b, "utilities-system-monitor")
+    put_str(mut b, n.title)
+    put_str(mut b, plain(n.body))
+    // No actions.
+    pad(mut b, 4)
+    b.push_u32_le(0)
+    // One hint: the urgency byte.
+    let hint = std.bytes.Bytes.new()
+    put_str(mut hint, "urgency")
+    put_signature(mut hint, "y")
+    hint.push_byte(if n.critical { 2 } else { 1 })
+    b.push_u32_le(hint.len().to_u32())
+    pad(mut b, 8)
+    b.push_bytes(hint)
+    pad(mut b, 4)
+    // The service chooses how long to show it.
+    b.push_u32_le(std.u32.MAX)
+    call(2, Method { service: "org.freedesktop.Notifications", path: "/org/freedesktop/Notifications", member: "Notify", signature: "susssasa{sv}i" }, b)
+}
+
+/// How many bytes the message starting at `b` takes, once its fixed header is in.
+priv fn message_len(b: [u8]) -> Option<u64> {
+    if b.len() < 16 { return .None }
+    .Some(16 + (u32_at(b, 12).to_u64() + 7) / 8 * 8 + u32_at(b, 4).to_u64())
+}
+
+/// The serial a message answers, from header field 5.
+priv fn answers(m: [u8]) -> Option<u32> {
+    let end = 16 + u32_at(m, 12).to_u64()
+    let at: u64 = 16
+    while at + 8 <= end && end <= m.len() {
+        let code = m[at]
+        let kind = m[at + 2]
+        // The code, a one-letter signature and its NUL take four bytes.
+        let value = at + 4
+        if code == 5 && kind == 'u' { return .Some(u32_at(m, value)) }
+        let size = match kind { 'u' => 4u64, 'g' => m[value].to_u64() + 2, _ => u32_at(m, value).to_u64() + 5 }
+        at = (value + size + 7) / 8 * 8
+    }
+    .None
+}
+
+/// Looks for the answer to message `serial` among whole messages in `b`. `.Some(true)` means the
+/// call succeeded, `.None` that the answer isn't in yet.
+pub fn find_answer(b: [u8], serial: u32) -> Option<bool> {
+    let at: u64 = 0
+    while at < b.len() {
+        let len = message_len(b[at..])?
+        if at + len > b.len() { return .None }
+        let kind = b[at + 1]
+        if (kind == 2 || kind == 3) && answers(b[at..(at + len)]) == .Some(serial) { return .Some(kind == 2) }
+        at += len
+    }
+    .None
+}
+
+pub shareable service Notifier {
+    fn send(bus: str, n: Notice) fails { NotifyError };
+}
+
+priv fn write_all(fd: i32, bytes: std.bytes.Bytes) needs { LinuxSys } fails { NotifyError } {
+    let sent: u64 = 0
+    while sent < bytes.len() {
+        let n = LinuxSys.write(fd, bytes.view_of()[sent..]) catch { _ => fail NotifyError.Io }
+        if n <= 0 { fail NotifyError.Io }
+        sent += n.to_u64()
+    }
+}
+
+/// Reads what has arrived onto the end of `into`.
+priv fn read_more(fd: i32, mut into: std.bytes.Bytes) needs { LinuxSys } fails { NotifyError } {
+    let page: Vec<u8> = Vec.filled(4096, 0)
+    let n = LinuxSys.read(fd, mut page) catch { _ => fail NotifyError.Io }
+    // No real answer comes near this size.
+    if n <= 0 || into.len() > 1_000_000 { fail NotifyError.Io }
+    into.push_bytes(page[..n.to_u64()])
+}
+
+pub layer Notifier.Live: Notifier needs { LinuxSys } {
+    fn send(bus: str, n: Notice) fails { NotifyError } {
+        let .Some(name) = parse_bus_address(bus) else { fail NotifyError.NoBus }
+        // `sun_path` holds 108 bytes, with room for a closing NUL.
+        if name.is_empty() || name.len() > 107 { fail NotifyError.NoBus }
+        // AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC
+        let fd = LinuxSys.socket(1, 0x80001, 0) catch { _ => fail NotifyError.Io }
+        defer hang_up(fd)
+        set_timeout(fd, 2) catch { _ => fail NotifyError.Io }
+        let address = std.bytes.Bytes.new()
+        address.push_u16_le(1)
+        address.push_str(name)
+        // An abstract name's length is exact; a path ends in a NUL.
+        if name.byte(0) != 0 { address.push_byte(0) }
+        let _ = LinuxSys.connect(fd, address) catch { _ => fail NotifyError.NoBus }
+
+        // EXTERNAL authentication: the user ID as decimal text, in hex. The kernel vouches for it.
+        let auth = std.bytes.Bytes.new()
+        auth.push_byte(0)
+        auth.push_str("AUTH EXTERNAL ")
+        let uid = "${LinuxSys.getuid()}"
+        for i in 0..uid.len() { auth.push_str("3"); auth.push_byte(uid.byte(i)) }
+        auth.push_str("\r\n")
+        write_all(fd, auth)?
+        let reply = std.bytes.Bytes.new()
+        while reply.is_empty() || reply.view_of()[reply.len() - 1] != '\n' { read_more(fd, mut reply)? }
+        if !std.text.from_utf8_lossy(reply).starts_with("OK") { fail NotifyError.NoBus }
+
+        let out = std.bytes.Bytes.new()
+        out.push_str("BEGIN\r\n")
+        out.push_bytes(hello_message())
+        out.push_bytes(notify_message(n))
+        write_all(fd, out)?
+        let answer = std.bytes.Bytes.new()
+        loop {
+            read_more(fd, mut answer)?
+            if find_answer(answer, 2) is .Some(ok) {
+                if ok { return }
+                fail NotifyError.NoService
+            }
+        }
+    }
+}

@@ -1,0 +1,122 @@
+/// CPU utilisation from `/proc/stat`. The counters are cumulative USER_HZ ticks since boot, so a
+/// percentage needs two samples.
+namespace syspulse.core
+
+/// One `cpu` line. `guest` and `guest_nice` are left out: the kernel already counts them in
+/// `user` and `nice`.
+@derive(Copy, Eq, Show)
+pub struct CpuTimes {
+    pub user: u64 = 0
+    pub nice: u64 = 0
+    pub system: u64 = 0
+    pub idle: u64 = 0
+    pub iowait: u64 = 0
+    pub irq: u64 = 0
+    pub softirq: u64 = 0
+    pub steal: u64 = 0
+}
+
+pub fn CpuTimes.total(t: CpuTimes) -> u64 {
+    t.user + t.nice + t.system + t.idle + t.iowait + t.irq + t.softirq + t.steal
+}
+
+/// Time the CPU ran nothing. Waiting on I/O counts as idle, as in `top`.
+pub fn CpuTimes.idle_total(t: CpuTimes) -> u64 { t.idle + t.iowait }
+
+@derive(Eq, Show)
+pub struct CoreTimes {
+    pub id: u64
+    pub times: CpuTimes
+}
+
+pub struct CpuSample {
+    pub all: CpuTimes
+    pub cores: Vec<CoreTimes>
+}
+
+@derive(Copy)
+pub struct CoreUse {
+    pub id: u64
+    pub percent: Option<f64>
+}
+
+pub struct CpuMetrics {
+    /// `.None` until a second sample exists.
+    pub percent: Option<f64>
+    pub cores: Vec<CoreUse>
+    /// Mean current frequency of the cores that report one; absence is normal in a VM.
+    pub mhz: Option<u64>
+}
+
+priv fn cpu_times(fields: [view str]) -> CpuTimes fails { CollectError } {
+    // Kernels since 2.6.11 print at least user..steal.
+    CpuTimes {
+        user: number_at(fields, 1)?
+        nice: number_at(fields, 2)?
+        system: number_at(fields, 3)?
+        idle: number_at(fields, 4)?
+        iowait: number_at(fields, 5)?
+        irq: number_at(fields, 6)?
+        softirq: number_at(fields, 7)?
+        steal: number_at(fields, 8)?
+    }
+}
+
+pub fn parse_cpu(text: str) -> CpuSample fails { CollectError } {
+    let all: Option<CpuTimes> = .None
+    let cores: Vec<CoreTimes> = []
+    for line in std.text.lines_views(text) {
+        if !line.starts_with("cpu") { continue }
+        let fields = std.text.words_views(line)
+        let name = fields[0]
+        if name == "cpu" {
+            all = .Some(cpu_times(fields)?)
+        } else {
+            let id = number(name[3..])?
+            cores.push(CoreTimes { id, times: cpu_times(fields)? })
+        }
+    }
+    let .Some(total) = all else { fail CollectError.Parse }
+    CpuSample { all: total, cores }
+}
+
+/// Busy share of the interval between two samples, 0 to 100. `.None` when no time passed or the
+/// counters went backwards (suspend, CPU hotplug), because no honest percentage exists then.
+pub fn cpu_percent(before: CpuTimes, after: CpuTimes) -> Option<f64> {
+    let t0 = before.total()
+    let t1 = after.total()
+    if t1 <= t0 { return .None }
+    let span = t1 - t0
+    let i0 = before.idle_total()
+    let i1 = after.idle_total()
+    // iowait alone may step back slightly; treat that as no idle time gained.
+    let idle = if i1 > i0 { std.num.min(i1 - i0, span) } else { 0 }
+    .Some((span - idle).to_f64() * 100.0 / span.to_f64())
+}
+
+/// Cores are matched by id, so one that was offline in either sample has no percentage.
+pub fn cpu_metrics(before: Option<CpuSample>, after: CpuSample, mhz: Option<u64>) -> CpuMetrics {
+    let cores: Vec<CoreUse> = []
+    let percent: Option<f64> = .None
+    if before is .Some(b) { percent = cpu_percent(b.all, after.all) }
+    for core in after.cores {
+        let used: Option<f64> = .None
+        if before is .Some(b) {
+            for old in b.cores {
+                if old.id == core.id { used = cpu_percent(old.times, core.times) }
+            }
+        }
+        cores.push(CoreUse { id: core.id, percent: used })
+    }
+    CpuMetrics { percent, cores, mhz }
+}
+
+/// The first `model name` in `/proc/cpuinfo`; some architectures don't print one.
+pub fn parse_cpu_model(text: str) -> Option<str> {
+    for line in std.text.lines_views(text) {
+        if !line.starts_with("model name") { continue }
+        let at = line.find(":") ?? line.len()
+        if at < line.len() { return .Some(line[(at + 1)..].trim()) }
+    }
+    .None
+}

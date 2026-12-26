@@ -1,0 +1,89 @@
+/// The two large plots detail pages open with.
+namespace syspulse.app
+
+/// Scale labels, a strip, and what stands to its right, over a clock.
+priv fn panel_with(
+    mut v: ui.View<Msg>, s: State, w: f32, height: f32, axis: f32, labels: [str; 3], look: Look,
+    plot: |mut ui.View<Msg>, ui.Size| -> (), figures: |mut ui.View<Msg>| -> (),
+) {
+    let figure = Columns.new(w).figure
+    let strip_w = w - axis - figure - 2.0 * COLUMN_GAP
+    v.col("panel", ui.Box { gap: 4.0 }) { mut v =>
+        v.row("plot", ui.Box { gap: COLUMN_GAP, h: .Fixed(height) }) { mut v =>
+            v.col("axis", ui.Box { w: .Fixed(axis), h: .Fill, justify: .SpaceBetween }) { mut v =>
+                for i in 0..3u64 {
+                    v.row_ix(i, ui.Box {}) { mut v => v.text_box("mark", labels[i], .Fill, .Hug, look.small_right) }
+                }
+            }
+            strip_well(mut v, strip_w) { mut v => plot(mut v, ui.Size { w: strip_w, h: height }) }
+            v.col("figure", ui.Box { w: .Fixed(figure), h: .Fill, gap: 8.0, justify: .Center }) { mut v => figures(mut v) }
+        }
+        v.row("clock", ui.Box { pad: ui.Insets { left: axis + COLUMN_GAP, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            time_axis(mut v, s, strip_w, look)
+        }
+    }
+}
+
+/// A figure from 0 to 100 over time, with its latest value and peak on the right.
+pub fn level_panel(mut v: ui.View<Msg>, s: State, h: syspulse.core.History, u: Unit, r: Reading, w: f32, height: f32, look: Look) {
+    let labels: [str; 3] = match u { .Percent => ["100%", "50%", "0%"], .Celsius => ["100 °C", "50 °C", "0 °C"] }
+    panel_with(mut v, s, w, height, 48.0, labels, look, { mut v, size => level_strip(mut v, "trace", s, h, u, size, true) }) { mut v =>
+        v.text("value", r.value, look.figure)
+        level_tag(mut v, r.level, look)
+        v.text_box("peak", peak_text(s, h, u) ?? "Collecting history", .Fill, .Hug, look.small)
+    }
+}
+
+/// One side of a two-way flow.
+pub struct Side { pub label: str, pub rate: Option<f64>, pub total: str }
+
+priv fn direction(mut v: ui.View<Msg>, side: Side, look: Look) {
+    v.col(side.label, ui.Box { h: .Fill, gap: 4.0, justify: .Center }) { mut v =>
+        v.text("label", side.label, look.dim)
+        v.text("rate", syspulse.core.rate_text(side.rate), look.rate)
+        v.text_box("total", side.total, .Fill, .Hug, look.small)
+    }
+}
+
+/// Two opposite rates over time, with both figures on the right.
+pub fn flow_panel(mut v: ui.View<Msg>, s: State, flow: Flow, up: Side, down: Side, w: f32, height: f32, look: Look) {
+    let top = syspulse.core.rate_text(.Some(flow.axis_top()))
+    panel_with(mut v, s, w, height, 80.0, [top.clone(), "0", top.clone()], look, { mut v, size => flow_strip(mut v, "trace", s, flow, up.label, down.label, size, true) }) { mut v =>
+        direction(mut v, up, look)
+        direction(mut v, down, look)
+    }
+}
+
+/// Buttons for choosing one of several things. `names` pairs what a button sends with its label.
+pub fn picker(mut v: ui.View<Msg>, names: Vec<(str, str)>, shown: str, w: f32, button_w: f32, send: |str| -> Msg) {
+    let per_row = std.num.max((w / (button_w + 8.0)).to_u64(), 1)
+    v.col("pick", ui.Box { gap: 8.0 }) { mut v =>
+        for r in 0..rows_of(names.len(), per_row) {
+            v.row_ix(r, ui.Box { gap: 8.0 }) { mut v =>
+                for k in r * per_row..std.num.min((r + 1) * per_row, names.len()) {
+                    let (id, label) = names[k]
+                    choice(mut v, id, fit(label, button_w - 34.0, BODY_PT), id == shown, send(id))
+                }
+            }
+        }
+    }
+}
+
+/// The processes that use something most, with up to two figures each.
+pub fn program_rows(mut v: ui.View<Msg>, rows: Vec<(str, str, str)>, heads: (str, str), w: f32, look: Look) {
+    v.col("programs", ui.Box {}) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(24.0), align: .Center }) { mut v =>
+            v.text_box("name", "Program", .Fill, .Hug, look.small)
+            v.text_box("first", heads.0, .Fixed(96.0), .Hug, look.small_right)
+            v.text_box("second", heads.1, .Fixed(112.0), .Hug, look.small_right)
+        }
+        for i in 0..rows.len() {
+            let (name, first, second) = rows[i]
+            v.row_ix(i, ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+                v.text_box("name", fit(name, w - 208.0, BODY_PT), .Fill, .Hug, look.body)
+                v.text_box("first", first, .Fixed(96.0), .Hug, look.num)
+                v.text_box("second", second, .Fixed(112.0), .Hug, look.num)
+            }
+        }
+    }
+}

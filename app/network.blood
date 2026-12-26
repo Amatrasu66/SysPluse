@@ -1,0 +1,54 @@
+namespace syspulse.app
+
+/// The programs moving the most data over TCP.
+priv fn by_program(mut v: ui.View<Msg>, snap: syspulse.core.Snapshot, w: f32, look: Look) {
+    let list = match snap.processes {
+        .Ok(l) => l
+        .Err(e) => { problem(mut v, "The process list couldn't be read from /proc.", e, look); return }
+    }
+    if snap.sockets is .Err(e) { problem(mut v, "The kernel didn't answer a request for its TCP connections.", e, look); return }
+    let rows: Vec<(str, str, str)> = []
+    let order = syspulse.core.select(list.items, "", syspulse.core.SortOrder { key: .Down, descending: true })
+    order.sort_by { a, b => busier(list.items[a], list.items[b]) }
+    for i in order {
+        let p = list.items[i]
+        let .Some(n) = p.net else { continue }
+        if rows.len() == 6 || n.rx + n.tx < 1.0 { break }
+        rows.push((p.name.clone(), syspulse.core.rate_text(.Some(n.rx)), syspulse.core.rate_text(.Some(n.tx))))
+    }
+    if rows.is_empty() { v.text("quiet", "No program is moving data right now", look.dim) } else {
+        program_rows(mut v, rows, ("Download", "Upload"), w, look)
+    }
+    v.text_box("scope", "Counts TCP only, because Linux doesn't tell ordinary users about UDP, which some video and web traffic uses. Programs of other users aren't included.", .Fill, .Hug, look.small)
+}
+
+/// Orders by both directions together, largest first.
+priv fn busier(a: syspulse.core.ProcessInfo, b: syspulse.core.ProcessInfo) -> Ordering {
+    let x = (a.down() ?? -1.0) + (a.up() ?? 0.0)
+    let y = (b.down() ?? -1.0) + (b.up() ?? 0.0)
+    if x > y { .Less } else if x < y { .Greater } else { a.pid.cmp(b.pid) }
+}
+
+pub fn network_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, extra: f32, look: Look) {
+    let net = match snap.network {
+        .Ok(n) => n
+        .Err(e) => { problem(mut v, "Interface counters couldn't be read from /proc/net/dev.", e, look); return }
+    }
+    let .Some(shown) = s.interface() else {
+        v.text("none", "There are no network interfaces besides loopback", look.dim)
+        return
+    }
+    let names: Vec<(str, str)> = []
+    for i in net.interfaces { names.push((i.name.clone(), i.name.clone())) }
+    // Names are at most 15 bytes, so a button is at most about 170 pt.
+    picker(mut v, names, shown.name, w, 170.0) { name => .Pick { name: name.clone() } }
+    let up = Side { label: "Down", rate: shown.rx_rate, total: "${syspulse.core.bytes_text(shown.rx_total)} received" }
+    let down = Side { label: "Up", rate: shown.tx_rate, total: "${syspulse.core.bytes_text(shown.tx_total)} sent" }
+    flow_panel(mut v, s, s.shown_traffic(), up, down, w, 240.0 + extra, look)
+    section(mut v, "programs", w, "By program", look) { mut v => by_program(mut v, snap, w, look) }
+    v.col("facts", ui.Box {}) { mut v =>
+        fact(mut v, "state", "Link state", shown.state, look)
+        fact(mut v, "route", "Default route", if net.primary is .Some(n) { if n == shown.name { "Through ${shown.name}" } else { "Through $n, not ${shown.name}" } } else { "None found" }, look)
+    }
+    v.text("note", "Received data runs up from the middle line and sent data down, on one scale. Totals are the kernel's counters, which restart with the interface.", look.small)
+}

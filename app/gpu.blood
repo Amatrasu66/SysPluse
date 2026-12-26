@@ -1,0 +1,52 @@
+namespace syspulse.app
+
+/// Where the busy figure comes from, or why there isn't one.
+priv fn busy_method(g: syspulse.core.Gpu) -> str {
+    if g.source == .Driver { return "The driver reports how busy the whole card is." }
+    if g.busy.is_none() {
+        let driver = if g.driver.is_empty() { "This card's driver" } else { "The ${g.driver} driver" }
+        return "$driver has no figure for the whole card, and no program you can inspect has reported its graphics time. The clock above still shows whether the card is awake."
+    }
+    "Added up from the time each program's work kept the busiest engine going. Programs of other users aren't included."
+}
+
+priv fn clock_text(g: syspulse.core.Gpu) -> str {
+    let .Some(now) = g.mhz else { return "Not reported by this driver" }
+    let out = if now == 0 { "Asleep" } else { "$now MHz" }
+    if g.max_mhz is .Some(most) { out.push(", up to $most MHz") }
+    out
+}
+
+pub fn gpu_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, extra: f32, look: Look) {
+    let .Some(g) = s.gpu() else {
+        v.text_box("none", "No graphics card was found under /sys/class/drm", .Fill, .Hug, look.dim)
+        return
+    }
+    if snap.gpus.len() > 1 {
+        let names: Vec<(str, str)> = []
+        for card in snap.gpus { names.push((card.slot.clone(), card.name.clone())) }
+        picker(mut v, names, g.slot, w, 300.0) { slot => .PickGpu { slot: slot.clone() } }
+    }
+    level_panel(mut v, s, s.gpu_history(g.slot), .Percent, gpu_reading(g), w, 300.0 + extra, look)
+    v.col("facts", ui.Box {}) { mut v =>
+        fact(mut v, "driver", "Driver", if g.driver.is_empty() { "Unknown" } else { g.driver }, look)
+        fact(mut v, "clock", "Clock now", clock_text(g), look)
+        if g.memory_used is .Some(used) && g.memory_total is .Some(total) {
+            fact(mut v, "memory", "Graphics memory", "${syspulse.core.bytes_text(used)} of ${syspulse.core.bytes_text(total)}", look)
+        }
+    }
+    if snap.processes is .Ok(list) {
+        let users: Vec<(f64, u64)> = []
+        for i in 0..list.items.len() { if list.items[i].gpu is .Some(p) { users.push((p, i)) } }
+        users.sort_by { a, b => if a.0 > b.0 { .Less } else if a.0 < b.0 { .Greater } else { a.1.cmp(b.1) } }
+        let rows: Vec<(str, str, str)> = []
+        for (percent, i) in users {
+            let p = list.items[i]
+            if rows.len() < 6 { rows.push((p.name.clone(), syspulse.core.percent_text(.Some(percent)), syspulse.core.bytes_text(p.memory))) }
+        }
+        if !rows.is_empty() {
+            section(mut v, "users", w, "Programs using graphics", look) { mut v => program_rows(mut v, rows, ("GPU", "Memory"), w, look) }
+        }
+    }
+    v.text_box("note", busy_method(g), .Fill, .Hug, look.small)
+}
