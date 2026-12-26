@@ -34,14 +34,7 @@ jobs:
 
       - name: Tests
         if: always()
-        # Blood refuses one definition of its own, `ui.app.guide.main`, and answers with an error code
-        # for that alone, so the summary line is what counts.
-        run: |
-          $out = blood test syspulse.core syspulse.app
-          $out
-          $sum = $out -match '^listed=.* passed='
-          if (-not $sum -or $sum[-1] -notmatch ' failed=0 .* refused=1( |$)' -or $sum[-1] -match ' passed=0 ') { exit 1 }
-          exit 0
+        run: blood test app core
 
       - name: Readings
         if: always()
@@ -65,11 +58,6 @@ jobs:
 
       - name: Use the window
         run: ./tools/windows/use-window.ps1
-
-      - name: Pictures as text
-        if: always()
-        run: |
-          Get-ChildItem screenshots -Filter *.png | ForEach-Object { "PICTURE $($_.Name) $([Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)))" }
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
