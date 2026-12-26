@@ -108,10 +108,19 @@ try {
     Start-Sleep -Seconds 6
     $app.Refresh()
     Save-Picture 'second-run'
-    $before = $app.TotalProcessorTime
-    Start-Sleep -Seconds 20
-    $app.Refresh()
-    Write-Host ("left alone for 20 s, it used {0:N1}% of one logical processor and {1:N0} MB" -f (($app.TotalProcessorTime - $before).TotalSeconds * 5), ($app.WorkingSet64 / 1MB))
+    function Measure-Use([string]$when) {
+        $app.Refresh(); $before = $app.TotalProcessorTime
+        Start-Sleep -Seconds 14
+        $app.Refresh()
+        Write-Host ("{0}: {1:N1}% of one logical processor, {2:N0} MB" -f $when, (($app.TotalProcessorTime - $before).TotalSeconds * 100 / 14), ($app.WorkingSet64 / 1MB))
+    }
+    Measure-Use 'left alone'
+    $window = [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+    Invoke-Shown 'Pause'
+    Measure-Use 'paused'
+    Invoke-Shown 'Resume'
+    $window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState('Minimized')
+    Measure-Use 'minimised'
     [void]$app.CloseMainWindow()
     if (-not $app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw 'the second run did not end cleanly' }
 }

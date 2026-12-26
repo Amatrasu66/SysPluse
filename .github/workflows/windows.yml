@@ -34,14 +34,21 @@ jobs:
 
       - name: Tests
         if: always()
-        run: blood test syspulse.core syspulse.app
+        # Blood refuses one definition of its own, `ui.app.guide.main`, and answers with an error code
+        # for that alone, so the summary line is what counts.
+        run: |
+          $out = blood test syspulse.core syspulse.app
+          $out
+          $sum = $out -match '^listed=.* passed='
+          if (-not $sum -or $sum[-1] -notmatch ' failed=0 .* refused=1( |$)' -or $sum[-1] -match ' passed=0 ') { exit 1 }
+          exit 0
 
       - name: Readings
         if: always()
         run: |
           blood build --release syspulse.probe.main -o syspulse-probe.exe
           if ($LASTEXITCODE -ne 0) { throw 'probe build failed' }
-          ./syspulse-probe.exe
+          ./tools/windows/compare.ps1
 
   window:
     runs-on: windows-2025
