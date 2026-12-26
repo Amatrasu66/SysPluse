@@ -1,6 +1,6 @@
 # User guide
 
-This guide describes SysPulse 0.4.0. To build and start it, see [Install](install.md).
+This guide describes SysPulse 0.5.0 on Linux and Windows. Where they differ, it says so. To build and start it, see [Install](install.md).
 
 - [The window](#the-window)
 - [Pages](#pages)
@@ -46,7 +46,7 @@ A sentence at the top says what is slowing the computer down, or that nothing is
 ### CPU
 ![The CPU page](screenshots/cpu.png)
 
-Total use with its peak, the past of each logical CPU as a band of heat, the average clock, and the load average over 1, 5 and 15 minutes.
+Total use with its peak, the past of each logical CPU as a band of heat, the average clock and, on Linux, the load average over 1, 5 and 15 minutes.
 
 ### Memory
 ![The Memory page](screenshots/memory.png)
@@ -54,7 +54,7 @@ Total use with its peak, the past of each logical CPU as a band of heat, the ave
 How memory divides into used, reclaimable cache and free, and swap. Then use over time with its peak, and the six programs holding the most.
 
 ### GPU
-How busy the graphics card is, its clock, its memory if the driver reports it, and the programs using it. With more than one card, choose between them at the top. The note at the bottom says how the figure was obtained. NVIDIA's own driver and Intel's `xe` driver aren't supported.
+How busy the graphics card is, its clock, its memory if the driver reports it, and the programs using it. With more than one card, choose between them at the top. The note at the bottom says how the figure was obtained. On Linux, NVIDIA's own driver and Intel's `xe` driver aren't supported.
 
 ### Processes
 ![The Processes page asking whether to end a process](screenshots/processes.png)
@@ -62,22 +62,22 @@ How busy the graphics card is, its clock, its memory if the driver reports it, a
 - **Search** by name, PID or user. Capital letters don't matter.
 - **Sort** by clicking a column heading. Click it again to reverse the order.
 - **CPU** can pass 100%, because 100% is one logical CPU fully busy.
-- **Download and Upload** count TCP connections of your own programs.
+- **Download and Upload** count TCP connections of your own programs. They are missing on Windows, which gives those counts only to administrators.
 
 A narrow window leaves out State first, then User, then Download and Upload.
 
 ### Storage
 ![The Storage page](screenshots/storage.png)
 
-Each mounted disk filesystem with its use, device and type. Network mounts are listed without a size. Below them, disk activity shows reads above the line and writes below it, then the speed of each disk and how much of the time it was busy.
+Each mounted disk filesystem, or each drive on Windows, with its use and type. Network mounts are listed without a size. Below them, disk activity shows reads above the line and writes below it, then the speed of each disk and how much of the time it was busy.
 
 ### Network
 ![The Network page](screenshots/network.png)
 
-Received data runs above the line and sent data below it, on one scale. The page starts with the interface your internet traffic uses; choose another at the top. "By program" lists up to six programs moving the most TCP data.
+Received data runs above the line and sent data below it, on one scale. The page starts with the interface your internet traffic uses; choose another at the top. On Linux, "By program" lists up to six programs moving the most TCP data.
 
 ### Sensors
-The hottest sensor over time, then every temperature, fan speeds and the battery. "66 °C of 100" means the sensor's own critical limit is 100 °C. The battery shows its charge, the power going in or out, the time left, and how much of its original charge it still holds.
+The hottest sensor over time, then every temperature, fan speeds and the battery. "66 °C of 100" means the sensor's own critical limit is 100 °C. The battery shows its charge, the power going in or out, the time left, and, on Linux, how much of its original charge it still holds. Fan speeds are shown on Linux only.
 
 ### Alerts
 See [Alerts](#alerts) below.
@@ -91,14 +91,16 @@ How often to read the system, where your settings are kept, and the version.
 2. Press **End** or **Force stop** below the table.
 3. Read the question and press the button again, or **Cancel**.
 
-| Button | What happens |
-|---|---|
-| End | Asks the program to close (SIGTERM). It can save its work first, or ignore the request. |
-| Force stop | Stops it at once (SIGKILL). Anything unsaved is lost. |
+| Button | On Linux | On Windows |
+|---|---|---|
+| End | Asks the program to close (SIGTERM). It can save its work first, or ignore the request. | Asks its windows to close, as the X in the corner does. It may ask you about unsaved work. |
+| Force stop | Stops it at once (SIGKILL). Anything unsaved is lost. | The same, with TerminateProcess |
+
+On Windows, a program without a window can't be asked. SysPulse says so, and you can use Force stop.
 
 Try End first. If SysPulse says the program "was asked to close and is still running", wait a few seconds before using Force stop.
 
-You can end your own processes. For others, SysPulse says "You don't have permission to end it". It never asks for administrator rights, and it always refuses PID 1, which runs the whole system.
+You can end your own processes. For others, SysPulse says "You don't have permission to end it". It never asks for administrator rights, and it always refuses the processes the whole system depends on: PID 1 on Linux, and Windows' own on Windows.
 
 Press Esc or **Close** to put the choice away.
 
@@ -136,7 +138,7 @@ It doesn't remember the page you were on, the search text, the chosen graphics c
 
 ### The settings file
 
-The file is `~/.config/syspulse/settings`, or `$XDG_CONFIG_HOME/syspulse/settings` if you set that variable. You can edit it while SysPulse is closed:
+The file is `~/.config/syspulse/settings`, or `$XDG_CONFIG_HOME/syspulse/settings` if you set that variable. On Windows it is `%APPDATA%\SysPulse\settings`. You can edit it while SysPulse is closed:
 
 ```ini
 # SysPulse settings. Changes made here are read the next time it starts.

@@ -16,7 +16,22 @@ blood lint app core probe        # must report 0 findings
 blood build --release syspulse.probe.main -o syspulse-probe && ./syspulse-probe
 ```
 
+On Windows, `tools\build.ps1` takes the place of `build.sh`. The `blood` commands are the same; give the probe the name `syspulse-probe.exe`.
+
 If your default Clang is older than 19, put `SYSPULSE_CLANG=clang-19` before the build script and `BLOOD_CC=clang-19` before other `blood` commands.
+
+## Two systems, one source
+
+Both systems build from the same files. `core/collect.blood` asks `std.os.target()` which one it is on and calls either the Linux parsers or `win_refresh`. Blood drops the other branch, so a Linux program contains no Windows calls and the other way round.
+
+- Windows calls are declared in `core/windows.blood` and used in `core/win_collect.blood`. Reading fields out of the bytes they return is kept apart in `core/win_layout.blood`, so it can be tested on Linux too.
+- If you read a new field, add its position to `tools/windows/layout.c`. Clang then checks it against the Windows SDK.
+- Words that differ use `here(linux, windows)` from `app/words.blood`.
+- A test that needs one system carries `@target(os: "linux")` or `@target(os: "windows")`.
+
+### No Windows computer?
+
+Every push to a `version/` branch starts the [Windows workflow](../.github/workflows/windows.yml) on GitHub's computers. One job runs the tests and compares the figures with Windows' own (`tools/windows/compare.ps1`). The other builds the program and uses its window (`tools/windows/use-window.ps1`). Pictures of every page and the program itself are in the run's `syspulse-windows` download for 7 days.
 
 ## Versions and branches
 
@@ -52,6 +67,7 @@ git switch -c version/0.4.0 origin/main
 - [ ] `check`, `test` and `lint` all pass
 - [ ] The window was run at 760×480 and at full size
 - [ ] A fresh clone of the branch builds
+- [ ] The Windows workflow passes, and its pictures look right
 - [ ] `CHANGELOG.md`, the [user guide](user-guide.md) and any other page the change touches are up to date
 - [ ] [Testing](testing.md) says what was tested, and what wasn't
 - [ ] Screenshots show the real program
@@ -60,6 +76,8 @@ git switch -c version/0.4.0 origin/main
 ## Common changes
 
 ### Add a figure
+
+For Windows, do steps 1 and 2 in `core/win_layout.blood` and `core/win_collect.blood`, or say on the page that Windows doesn't give the figure.
 
 1. Write a parser in `core/` that takes text and returns a value or a `CollectError`. Test it with normal, odd and broken text.
 2. Add a field to `Snapshot` in `core/collect.blood` and fill it in `Collector.refresh`. Use a `Result` if the source can be unreadable.

@@ -16,13 +16,17 @@
 - [x] User, install, troubleshooting and development guides, and a changelog
 - [x] Ending processes, alerts with notifications, pointer readouts, saved settings
 - [x] Redesign around a heat map, with a light theme and a grouped sidebar
+- [x] Windows: collectors, ending programs, notifications, and a workflow that builds and tests it
 
 ## Next
 - [ ] Run the target machine checklist in [docs/testing.md](docs/testing.md)
+- [ ] Run the Windows PC checklist in the same file
+- [ ] An icon for `syspulse.exe`
+- [ ] Stop drawing while minimised
 - [ ] Redraw only when a reading arrives; the timers currently cause extra frames
 - [ ] Lay out only the visible process rows (`v.list`)
 
 ## Later
-- [ ] Windows and macOS: new collectors for each system, then a build and test machine for each
+- [ ] macOS: a new collector, then a build and test machine
 - [ ] GPU use with Intel's `xe` driver
 - [ ] Use `ui` as a normal dependency once a Blood release builds it on Linux

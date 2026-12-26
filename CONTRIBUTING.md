@@ -10,7 +10,7 @@ Follow [Install](docs/install.md). [Development](docs/development.md) has the co
 
 1. Create a branch. A version with major changes gets its own, named `version/<number>`; see [Versions and branches](docs/development.md#versions-and-branches).
 2. Put parsing and calculations in `core/`, and anything on screen in `app/`. [docs/architecture.md](docs/architecture.md) lists what each file holds.
-3. Add a test for the behavior you change. `core/` tests use sample `/proc` text, and `app/` tests draw pages without a window.
+3. Add a test for the behavior you change. `core/` tests use sample `/proc` text, and `app/` tests draw pages without a window. SysPulse runs on Linux and Windows; [Two systems, one source](docs/development.md#two-systems-one-source) says how to keep both working.
 4. Run all three checks. Each must finish without a finding.
 
    ```sh
@@ -33,4 +33,4 @@ Follow [Install](docs/install.md). [Development](docs/development.md) has the co
 
 ## Report a problem
 
-Open an issue with your distribution, desktop, graphics card and the terminal output of `./syspulse`. If no window opens, include `vulkaninfo --summary`. Remove anything private first, such as your hostname.
+Open an issue with your distribution and desktop or Windows version, your graphics card and the terminal output of `./syspulse`. If no window opens on Linux, include `vulkaninfo --summary`. Remove anything private first, such as your hostname.

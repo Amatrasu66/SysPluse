@@ -8,12 +8,42 @@ blood test app core
 blood lint app core probe
 ```
 
-Last result, in the cloud VM: 85 passed, 0 failed, 0 lint findings.
+Last result for 0.5.0: 101 passed on Linux and 99 on Windows, 0 failed, 0 lint findings. Seven tests need Linux and five need Windows; the others run on both.
 
-- **`core/`, 56 tests:** every parser with normal, odd and broken input; CPU, process and network deltas including counter resets and reused PIDs; sorting and search; whole refreshes against an in-memory `/proc`, including permission errors and vanished files; disk, sensor, battery, GPU and connection figures from sample data; signals; alert rules; the notification message; and the settings file, damaged or not.
-- **`app/`, 29 tests:** every page drawn without a window at three sizes and in both themes, before the first reading, with data and with every source failing; clicks and typing through the real event path; live, paused and stalled states; bounded histories; warning thresholds; peaks; the process table fitting every width; the pointer readout; what Overview says is slowing the computer down; the heat map with two and 128 logical CPUs;  choosing, confirming and cancelling before a process is ended; alerts; restored settings; and the `ui` package's own layout linter on every page.
+- **`core/`:** every parser with normal, odd and broken input; CPU, process and network deltas including counter resets and reused PIDs; sorting and search; whole refreshes against an in-memory `/proc`, including permission errors and vanished files; disk, sensor, battery, GPU and connection figures from sample data; signals; alert rules; the notification message; and the settings file, damaged or not.
+- **`app/`:** every page drawn without a window at three sizes and in both themes, before the first reading, with data and with every source failing; clicks and typing through the real event path; live, paused and stalled states; bounded histories; warning thresholds; peaks; the process table fitting every width; the pointer readout; what Overview says is slowing the computer down; the heat map with two and 128 logical CPUs; choosing, confirming and cancelling before a process is ended; alerts; restored settings; and the `ui` package's own layout linter on every page.
 
-## By hand in the cloud VM
+- **Windows only:** a whole live reading, the process list, ending a program that has a window, stopping one by force, and refusing to end Windows' own.
+
+## On Windows
+
+These run on GitHub's Windows Server 2025 VM after every push to a version branch. It has 4 logical CPUs and no graphics card, battery or temperature sensor.
+
+| Check | Result for 0.5.0 |
+|---|---|
+| Field positions against the Windows SDK | All match |
+| Memory, uptime, drive sizes and process names against Windows' own figures | Agree |
+| Every page opened through Windows' accessibility interface | Works |
+| Searching for `charmap`, choosing it, End, then yes | It closed by itself with exit code 0 |
+| Test notification | Windows accepted it. The pictures don't show it on screen. |
+| Light theme, closing, starting again | Saved and restored, exit code 0 both times |
+| Processor time on Overview at 2 seconds, in two runs | 11 and 17% of one logical CPU, 6 and 9% when paused, the same as open when minimised |
+| Memory | About 70 MB |
+
+**Not tested on Windows:** a Windows 10 or 11 PC, a real graphics card, a battery, temperatures, several monitors, scaling above 100%, and the message box when the window can't open.
+
+### Still to do on a Windows PC
+
+1. Build it as in [Install](install.md#install-on-windows), or download a finished build. Start it. No terminal should open with it.
+2. Compare the CPU, Memory, GPU and Storage pages with Task Manager.
+3. On a laptop, compare the battery on Sensors with Windows' own, and unplug the charger.
+4. Press "Send a test" on Alerts. A notification should appear and its icon should go away after about 10 seconds.
+5. Open Notepad, type something, find `notepad.exe` on Processes and press End. Notepad should close or ask about saving.
+6. Move the window to a monitor with another scale, snap it to a side, and suspend and resume the computer.
+
+## By hand in the Linux VM
+
+Run again for 0.5.0: all ten pages at 760×480 and 1180×760, the theme after a restart, End and Force stop on programs started for the test, notifications with a stand-in service, a Wayland start, quick closing, and a build from a fresh clone.
 
 These are for 0.4.0 unless a row says otherwise. The redesign left `core/` alone except for the theme setting, so checks of the readings themselves are from 0.3.0.
 
@@ -39,7 +69,8 @@ These are for 0.4.0 unless a row says otherwise. The redesign left `core/` alone
 | Settings file damaged, or its folder not writable (0.3.0) | Starts with the usual settings; says it can't save |
 | Temperatures, fan, battery and two graphics cards | **Simulated** with files placed over `/sys/class`. The VM has none of them. |
 | Search, sort, scroll, pause, change interval | Works |
-| Closing 0 to 2 s after opening, 8 times on four CPUs and 5 on one | Exit code 0 every time |
+| Closing 0.1 to 2 s after opening | Exit code 0 every time |
+| Closing the moment the window appears, by script | About 1 in 15 requests is ignored and the window stays open and working. A second one closes it. 0.4.0 does the same. |
 | Restricted to one CPU | Works |
 | Started from another folder and through a symbolic link (0.2.0) | Works, with its font |
 | Font file missing (0.2.0) | Falls back to the system sans-serif |
@@ -60,7 +91,7 @@ Figures compared under a deliberate load, with 0.1.0:
 
 `./tools/build.sh` was also run from a clean copy of the source, with Clang 19 supplied through `SYSPULSE_CLANG`. With Clang 18 it stops at once and says which version it needs.
 
-## Still to do on the target machine
+## Still to do on the target Linux machine
 
 Nothing below has been done yet.
 

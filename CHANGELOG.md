@@ -2,6 +2,22 @@
 
 Newest first. Each version from 0.4.0 on has its own branch; see [Versions and branches](docs/development.md#versions-and-branches).
 
+## 0.5.0 (not merged yet)
+
+SysPulse runs on Windows as well as Linux, from the same source.
+
+### Added
+- Windows 10 and 11, 64-bit: every page, both themes, alerts with notifications, ending programs and saved settings. Tested on Windows Server 2025 so far, not on a PC.
+- `tools/build.ps1`, which builds `syspulse.exe`
+- A GitHub Actions workflow that builds SysPulse on Windows, runs the tests, compares the figures with Windows' own, and uses the window as a person would. Each run offers the program for download.
+
+### Changed
+- Longer program names stay readable on Overview in a narrow window
+- Disk names on Storage no longer run onto a second line
+
+### Not available on Windows
+- Download and upload for each program, load average, fan speeds, GPU clock and battery wear. [Known limitations](docs/known-limitations.md#windows) says why.
+
 ## 0.4.0 (not merged yet)
 
 A redesign. Every page and feature from 0.3.0 is still there.
