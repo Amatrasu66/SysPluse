@@ -6,6 +6,8 @@ disable-model-invocation: true
 
 The owner started this, so for this task you may merge into `main` and push to it. Nothing else changes: the rules in AGENTS.md still apply.
 
+Context: @AGENTS.md and @CONTEXT.md
+
 Follow @docs/merging.md from step 1 to step 6. Options from the owner: $ARGUMENTS
 
 - Show the list of versions you found and ask once before merging the first. After that, don't ask again unless something fails.

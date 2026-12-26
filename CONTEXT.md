@@ -19,7 +19,7 @@ main ── claude/syspulse-native-mvp ── version/0.4.0 ── version/0.5.0
 
 | Branch | Version | What it added |
 |---|---|---|
-| `main` | none | Only the project specification |
+| `main` | none | The project specification, and the agent files and merge procedure, so that a clone of `main` can start the merge |
 | `claude/syspulse-native-mvp` | 0.1.0 to 0.3.0 | The Linux program: every page, ending processes, alerts, saved settings. Draft pull request [#1](https://github.com/Amatrasu66/SysPluse/pull/1). |
 | `version/0.4.0` | 0.4.0 | A redesign: heat map, light theme, grouped sidebar |
 | `version/0.5.0` | 0.5.0 | Windows, and a GitHub workflow that tests it there. Also these agent files and [docs/merging.md](docs/merging.md). |
@@ -29,6 +29,8 @@ main ── claude/syspulse-native-mvp ── version/0.4.0 ── version/0.5.0
 ## Merging
 
 The owner can have a local Claude Code session test each version in order and merge the ones that pass: `/merge-versions`, described in [docs/merging.md](docs/merging.md). Outside that task, agents don't merge or push to `main`.
+
+If your checkout has no `app/` or `core/` folder, you are on `main` before the versions were merged. The program and most documentation are on the version branches until then, so links to them don't work yet.
 
 ## Where it was tested
 

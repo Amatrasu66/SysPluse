@@ -25,13 +25,12 @@ Open a terminal and run:
 ```sh
 git clone https://github.com/Amatrasu66/SysPluse.git
 cd SysPluse
-git switch version/0.5.0   # the newest version, which holds this procedure
 claude
 ```
 
 Then type `/merge-versions`. To skip the window test, for example over SSH, type `/merge-versions --no-window`.
 
-Once every version is merged, `main` holds this procedure too, and later versions can be merged from a checkout of the newest version branch the same way.
+`main` holds this procedure, the agent files and `tools/check-version.sh` before any version is merged, so a fresh clone of `main` is enough. The rest of the documentation linked here arrives with the versions. When it has finished, run `git pull` in your checkout to bring it up to date.
 
 ## What happens
 
@@ -70,7 +69,7 @@ A failing version isn't fixed during the merge. The session reports what failed 
 
 ## The steps in detail
 
-`$repo` is your checkout, on the newest version branch, and `$merge` is `../SysPluse-merge`.
+`$repo` is your checkout of `main`, and `$merge` is `../SysPluse-merge`.
 
 ### 1. Prepare
 
