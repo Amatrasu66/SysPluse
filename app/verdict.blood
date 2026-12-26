@@ -40,7 +40,7 @@ pub fn verdict(s: State, snap: syspulse.core.Snapshot) -> Verdict {
     if snap.disks is .Ok(disks) {
         for d in disks {
             if d.busy is .Some(p) && p >= 80.0 {
-                return Verdict { lead: "The disk ${d.name} is busy ${syspulse.core.decimal(p, 0)}% of the time", detail: "Programs that open or save files may have to wait", level: .High }
+                return Verdict { lead: "${here("The disk ${d.name}", d.name)} is busy ${syspulse.core.decimal(p, 0)}% of the time", detail: "Programs that open or save files may have to wait", level: .High }
             }
         }
     }

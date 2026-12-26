@@ -46,7 +46,7 @@ priv fn load_text(snap: syspulse.core.Snapshot) -> str {
 pub fn cpu_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, extra: f32, look: Look) {
     let c = match snap.cpu {
         .Ok(c) => c
-        .Err(e) => { problem(mut v, "CPU counters couldn't be read from /proc/stat.", e, look); return }
+        .Err(e) => { problem(mut v, here("CPU counters couldn't be read from /proc/stat.", "Windows didn't give the CPU counters."), e, look); return }
     }
     let n = std.num.max(c.cores.len(), 1).to_f32()
     // Bands share the page's height while they stay easy to read; a computer with many scrolls.
@@ -55,6 +55,7 @@ pub fn cpu_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: 
     section(mut v, "cores", w, "Each logical CPU", look) { mut v => cores(mut v, s, c.cores, w, band, look) }
     v.col("facts", ui.Box {}) { mut v =>
         fact(mut v, "clock", "Average clock now", if c.mhz is .Some(m) { "$m MHz" } else { "Not reported by this system" }, look)
-        fact(mut v, "load", "Load average", load_text(snap), look)
+        // Windows has no such figure.
+        if !(std.os.target() is .Windows) { fact(mut v, "load", "Load average", load_text(snap), look) }
     }
 }

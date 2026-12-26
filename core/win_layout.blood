@@ -1,0 +1,304 @@
+/// Decoders for the structures Windows fills in, at their 64-bit offsets from the Windows SDK.
+/// `tools/windows/layout.c` checks those offsets against the SDK's own headers. Nothing here calls
+/// Windows, so the tests run everywhere.
+namespace syspulse.core
+
+/// Windows counts time in steps of 100 nanoseconds.
+pub const WIN_HZ: u64 = 10_000_000
+const PROCESS_ENTRY: u64 = 256
+const THREAD_ENTRY: u64 = 80
+const CORE_ENTRY: u64 = 48
+const COUNTER_ENTRY: u64 = 24
+const INTERFACE_ROW: u64 = 1352
+const TABLE_ROW: u64 = 860
+
+fn half_at(b: [u8], at: u64) -> u64 { b[at].to_u64() | (b[at + 1].to_u64() << 8) }
+fn int_at(b: [u8], at: u64) -> u64 { half_at(b, at) | (half_at(b, at + 2) << 16) }
+
+fn put_int(mut b: [u8], at: u64, value: u64) { for i in 0..4 { b[at + i] = ((value >> (i * 8)) & 0xFF).to_u8() } }
+fn put_word(mut b: [u8], at: u64, value: u64) { put_int(mut b, at, value & 0xFFFF_FFFF); put_int(mut b, at + 4, value >> 32) }
+
+/// UTF-16 text that ends at a zero or after `room` units.
+fn wide_at(b: [u8], at: u64, room: u64) -> str {
+    let units: Vec<u16> = []
+    let i: u64 = 0
+    while i < room && at + i * 2 + 2 <= b.len() {
+        let unit = half_at(b, at + i * 2)
+        if unit == 0 { break }
+        units.push(unit.to_u16())
+        i += 1
+    }
+    std.utf16.utf16_to_utf8_lossy(units)
+}
+
+/// Writes `text` into a fixed field of `room` units, cut to fit and closed with a zero.
+fn put_wide(mut b: [u8], at: u64, room: u64, text: str) {
+    let units = std.utf16.utf8_to_utf16(text)
+    let n = std.num.min(units.len(), room - 1)
+    // Half of a surrogate pair is no character.
+    if n > 0 && n < units.len() && units[n - 1] >= 0xD800 && units[n - 1] <= 0xDBFF { n -= 1 }
+    for i in 0..n {
+        b[at + i * 2] = (units[i] & 0xFF).to_u8()
+        b[at + i * 2 + 1] = (units[i] >> 8).to_u8()
+    }
+}
+
+/// The SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION array. Kernel time there includes idle time.
+pub fn win_cpu(b: [u8]) -> CpuSample {
+    let out = CpuSample { all: CpuTimes {}, cores: [] }
+    let at: u64 = 0
+    while at + CORE_ENTRY <= b.len() {
+        let idle = word_at(b, at)
+        let kernel = word_at(b, at + 8)
+        let times = CpuTimes { user: word_at(b, at + 16), system: if kernel > idle { kernel - idle } else { 0 }, idle }
+        out.all.user += times.user
+        out.all.system += times.system
+        out.all.idle += times.idle
+        out.cores.push(CoreTimes { id: at / CORE_ENTRY, times })
+        at += CORE_ENTRY
+    }
+    out
+}
+
+/// One entry of the SYSTEM_PROCESS_INFORMATION list.
+pub struct WinProcess {
+    pub pid: u64
+    /// When it began, which with the PID tells it from a later process.
+    pub started: u64
+    /// Processor time so far.
+    pub ticks: u64
+    /// Memory that is this process's alone, as Task Manager shows it.
+    pub memory: u64
+    pub state: u8
+    /// Where the name is in memory, as Windows gives it. Zero for the idle process.
+    pub name_at: u64
+    pub name_units: u64
+}
+
+/// The same letters Linux uses, worked out from the threads: running when one is, stopped when all
+/// are suspended, as Windows does with apps in the background, and sleeping otherwise.
+priv fn win_state(b: [u8], at: u64, threads: u64) -> u8 {
+    let suspended: u64 = 0
+    for i in 0..threads {
+        let t = at + PROCESS_ENTRY + i * THREAD_ENTRY
+        if t + THREAD_ENTRY > b.len() { return 'S' }
+        // KTHREAD_STATE Running, or Waiting for the reason Suspended.
+        let state = int_at(b, t + 68)
+        if state == 2 { return 'R' }
+        if state == 5 && int_at(b, t + 72) == 5 { suspended += 1 }
+    }
+    if threads > 0 && suspended == threads { 'T' } else { 'S' }
+}
+
+pub fn win_processes(b: [u8]) -> Vec<WinProcess> fails { CollectError } {
+    let out: Vec<WinProcess> = []
+    let at: u64 = 0
+    loop {
+        if at + PROCESS_ENTRY > b.len() { fail CollectError.Parse }
+        let private_bytes = word_at(b, at + 8)
+        out.push(WinProcess {
+            pid: word_at(b, at + 80)
+            started: word_at(b, at + 32)
+            ticks: word_at(b, at + 40) + word_at(b, at + 48)
+            memory: if private_bytes > 0 { private_bytes } else { word_at(b, at + 144) }
+            state: win_state(b, at, int_at(b, at + 4))
+            name_at: word_at(b, at + 64)
+            name_units: half_at(b, at + 56) / 2
+        })
+        let next = int_at(b, at)
+        if next == 0 { return out }
+        at += next
+    }
+}
+
+/// MEMORYSTATUSEX. `free` is what holds nothing at all; the rest of the available memory still has
+/// old file contents in it, which makes it the counterpart of Linux's cache.
+pub fn win_memory(b: [u8], free: Option<u64>, swap: (u64, u64)) -> MemoryMetrics {
+    let total = word_at(b, 8)
+    let available = std.num.min(word_at(b, 16), total)
+    let empty = std.num.min(free ?? available, available)
+    MemoryMetrics {
+        total, available, used: total - available, free: empty, cached: available - empty
+        swap_total: swap.0, swap_used: std.num.min(swap.1, swap.0)
+    }
+}
+
+/// Size and use of all page files, in bytes, from the SYSTEM_PAGEFILE_INFORMATION list.
+pub fn win_page_files(b: [u8], page_size: u64) -> (u64, u64) {
+    let total: u64 = 0
+    let used: u64 = 0
+    let at: u64 = 0
+    while at + 16 <= b.len() {
+        total += int_at(b, at + 4) * page_size
+        used += int_at(b, at + 8) * page_size
+        let next = int_at(b, at)
+        if next == 0 { break }
+        at += next
+    }
+    (total, used)
+}
+
+pub struct WinInterface {
+    pub index: u64
+    pub name: str
+    pub rx: u64
+    pub tx: u64
+    pub state: str
+}
+
+/// The interface numbers in a MIB_IFTABLE.
+pub fn win_interface_indexes(b: [u8]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if b.len() < 4 { return out }
+    for i in 0..int_at(b, 0) {
+        let at = 4 + i * TABLE_ROW
+        if at + TABLE_ROW > b.len() { break }
+        out.push(int_at(b, at + 512))
+    }
+    out
+}
+
+/// A MIB_IF_ROW2, or `.None` for the many entries that aren't a network connection people know:
+/// loopback, the filters stacked on each adapter, and idle software adapters.
+pub fn win_interface(b: [u8]) -> Option<WinInterface> {
+    let flags = b[1152]
+    let hardware = flags & 1 != 0
+    let filter = flags & 2 != 0
+    let up = int_at(b, 1156) == 1
+    if int_at(b, 1128) == 24 || filter || !(hardware || up) { return .None }
+    if wide_at(b, 542, 257).starts_with("WAN Miniport") { return .None }
+    let name = wide_at(b, 28, 257)
+    if name.is_empty() { return .None }
+    let state = match int_at(b, 1156) { 1 => "up", 2 => "down", 5 => "dormant", 6 => "not present", 7 => "no link", _ => "unknown" }
+    .Some(WinInterface { index: int_at(b, 8), name, rx: word_at(b, 1208), tx: word_at(b, 1280), state })
+}
+
+/// A DISK_PERFORMANCE. Windows counts the time a disk was idle, so busy is the rest.
+pub fn win_disk(move name: str, b: [u8]) -> DiskCounters {
+    let idle = word_at(b, 32)
+    let now = word_at(b, 56)
+    DiskCounters { name, read: word_at(b, 0), written: word_at(b, 8), busy_ms: if now > idle { (now - idle) / 10_000 } else { 0 } }
+}
+
+/// The model in a STORAGE_DEVICE_DESCRIPTOR.
+pub fn win_disk_model(b: [u8]) -> Option<str> {
+    let at = int_at(b, 16)
+    if at == 0 || at >= b.len() { return .None }
+    let end = at
+    while end < b.len() && b[end] != 0 { end += 1 }
+    let text = std.text.from_utf8_lossy(b[at..end]).trim()
+    if text.is_empty() { .None } else { .Some(text) }
+}
+
+/// A SYSTEM_BATTERY_STATE, in milliwatts and milliwatt hours. `.None` without a battery.
+pub fn win_battery(b: [u8]) -> Option<Battery> {
+    if b[1] == 0 { return .None }
+    let full = int_at(b, 12)
+    let now = int_at(b, 16)
+    if full == 0 || full == 0xFFFF_FFFF || now == 0xFFFF_FFFF { return .None }
+    let raw = BatteryRaw { now: .Some(now * 1000), full: .Some(full * 1000) }
+    // Signed: below zero while discharging, and the lowest number when unknown.
+    let flow = int_at(b, 20)
+    if flow != 0x8000_0000 { raw.flow = .Some((if flow > 0x8000_0000 { 0x1_0000_0000 - flow } else { flow }) * 1000) }
+    let status = if b[2] != 0 { "Charging" } else if b[3] != 0 { "Discharging" } else if now >= full { "Full" } else { "Idle" }
+    battery("Battery", status, raw)
+}
+
+/// One value of a PDH_FMT_COUNTERVALUE_ITEM_W array.
+pub struct WinCounter {
+    pub name_at: u64
+    pub value: f64
+}
+
+/// The valid values of a counter. A new instance has none until it has been seen twice.
+pub fn win_counters(b: [u8], count: u64) -> Vec<WinCounter> {
+    let out: Vec<WinCounter> = []
+    for i in 0..count {
+        let at = i * COUNTER_ENTRY
+        if at + COUNTER_ENTRY > b.len() { break }
+        if int_at(b, at + 8) > 1 { continue }
+        out.push(WinCounter { name_at: word_at(b, at), value: std.f64.from_bits(word_at(b, at + 16)) })
+    }
+    out
+}
+
+/// The hexadecimal pair after `luid`, which is how counters name a graphics card.
+priv fn luid_in(parts: [str], at: u64) -> Option<u64> {
+    if at + 2 >= parts.len() || parts[at] != "luid" { return .None }
+    let high = (try std.num.parse_u64_radix(parts[at + 1].replace("0x", ""), 16)).ok()?
+    let low = (try std.num.parse_u64_radix(parts[at + 2].replace("0x", ""), 16)).ok()?
+    if high > 0xFFFF_FFFF || low > 0xFFFF_FFFF { return .None }
+    .Some((high << 32) | low)
+}
+
+/// A name such as `luid_0x00000000_0x0000C3D1_phys_0`.
+pub fn win_gpu_adapter(name: str) -> Option<u64> { luid_in(name.split("_"), 0) }
+
+pub struct WinEngine {
+    pub pid: u64
+    pub card: u64
+    /// The engine's number, such as `phys_0_eng_3`.
+    pub engine: str
+}
+
+/// A name such as `pid_1234_luid_0x00000000_0x0000C3D1_phys_0_eng_3_engtype_VideoDecode`.
+pub fn win_gpu_engine(name: str) -> Option<WinEngine> {
+    let parts = name.split("_")
+    if parts.len() < 9 || parts[0] != "pid" { return .None }
+    let pid = (try std.num.parse_u64(parts[1])).ok()?
+    .Some(WinEngine { pid, card: luid_in(parts, 2)?, engine: "${parts[6]}_${parts[8]}" })
+}
+
+/// How busy the programs keep the graphics cards.
+pub struct WinGraphics {
+    /// Each process's share of the engine it uses most.
+    pub processes: Map<u64, f64>
+    /// The busiest engine of each card, over all programs.
+    pub cards: Map<u64, f64>
+}
+
+pub fn win_graphics(uses: Vec<(str, f64)>) -> WinGraphics {
+    let out = WinGraphics { processes: Map.new(), cards: Map.new() }
+    let engines: Map<str, f64> = Map.new()
+    for (name, percent) in uses {
+        let .Some(e) = win_gpu_engine(name) else { continue }
+        let p = std.num.clamp(percent, 0.0, 100.0)
+        out.processes.insert(e.pid, std.num.max(out.processes.get_cloned(e.pid) ?? 0.0, p))
+        let key = "${e.card}|${e.engine}"
+        let sum = std.num.min((engines.get_cloned(key) ?? 0.0) + p, 100.0)
+        engines.insert(key, sum)
+        out.cards.insert(e.card, std.num.max(out.cards.get_cloned(e.card) ?? 0.0, sum))
+    }
+    out
+}
+
+/// Tenths of a kelvin. Firmware without a real sensor reports zero or a fixed low number.
+pub fn win_temperature(name: str, tenths: f64) -> Option<Temperature> {
+    let celsius = tenths / 10.0 - 273.15
+    if celsius <= 1.0 || celsius > 200.0 { return .None }
+    .Some(Temperature { label: "Thermal zone ${name.replace("\\_TZ.", "")}", celsius, critical: .None })
+}
+
+/// Windows 11 still calls itself Windows 10 in the registry; the build number tells them apart.
+pub fn win_edition(product: str, release: str, build: u64) -> str {
+    let out = if build >= 22000 { product.replace("Windows 10", "Windows 11") } else { product.clone() }
+    if !release.is_empty() { out.push(" $release") }
+    out
+}
+
+/// A NOTIFYICONDATAW that shows `n`.
+pub fn win_notice(window: u64, icon: u64, n: Notice) -> Vec<u8> {
+    let b: Vec<u8> = Vec.filled(976, 0)
+    put_int(mut b, 0, 976)
+    put_word(mut b, 8, window)
+    put_int(mut b, 16, 1)
+    // NIF_ICON | NIF_TIP | NIF_INFO
+    put_int(mut b, 20, 0x16)
+    put_word(mut b, 32, icon)
+    put_wide(mut b, 40, 128, "SysPulse")
+    put_wide(mut b, 304, 256, n.body)
+    put_wide(mut b, 820, 64, n.title)
+    // NIIF_WARNING or NIIF_INFO
+    put_int(mut b, 948, if n.critical { 2 } else { 1 })
+    b
+}

@@ -3,8 +3,8 @@ namespace syspulse.app
 priv fn detail(d: syspulse.core.FilesystemInfo) -> str {
     match d.usage {
         .Known(c) => "${syspulse.core.bytes_text(c.used)} used of ${syspulse.core.bytes_text(c.total)}, ${syspulse.core.bytes_text(c.available)} available"
-        .Remote => "Network mount. Its size isn't queried, because an unreachable server would block the reading."
-        .Failed(e) => "${e.label()}. The size of this filesystem couldn't be read."
+        .Remote => "${here("Network mount", "Network drive")}. Its size isn't queried, because an unreachable server would block the reading."
+        .Failed(e) => "${e.label()}. The size of this ${here("filesystem", "drive")} couldn't be read."
     }
 }
 
@@ -24,7 +24,7 @@ priv fn total(disks: Vec<syspulse.core.DiskActivity>, read: bool) -> str {
 priv fn activity(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, look: Look) {
     let disks = match snap.disks {
         .Ok(d) => d
-        .Err(e) => { problem(mut v, "Disk counters couldn't be read from /proc/diskstats.", e, look); return }
+        .Err(e) => { problem(mut v, here("Disk counters couldn't be read from /proc/diskstats.", "Windows didn't give the disk counters."), e, look); return }
     }
     if disks.is_empty() { v.text("none", "No physical disks were found", look.dim); return }
     let read: Option<f64> = .None
@@ -55,9 +55,9 @@ pub fn storage_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot,
 priv fn filesystems(mut v: ui.View<Msg>, snap: syspulse.core.Snapshot, w: f32, look: Look) {
     let disks = match snap.storage {
         .Ok(d) => d
-        .Err(e) => { problem(mut v, "Mounted filesystems couldn't be listed.", e, look); return }
+        .Err(e) => { problem(mut v, here("Mounted filesystems couldn't be listed.", "The drives couldn't be listed."), e, look); return }
     }
-    if disks.is_empty() { v.text("none", "No disk filesystems are mounted", look.dim) }
+    if disks.is_empty() { v.text("none", here("No disk filesystems are mounted", "No drives were found"), look.dim) }
     let at = Columns.new(w)
     for i in 0..disks.len() {
         let r = disk_reading(disks[i])
@@ -74,5 +74,5 @@ priv fn filesystems(mut v: ui.View<Msg>, snap: syspulse.core.Snapshot, w: f32, l
             }
         }
     }
-    v.text("note", "Percent is used ÷ (used + available), as df reports it. Space reserved for root is in neither.", look.small)
+    v.text("note", here("Percent is used ÷ (used + available), as df reports it. Space reserved for root is in neither.", "Percent is used ÷ (used + available)."), look.small)
 }

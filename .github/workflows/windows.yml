@@ -50,11 +50,33 @@ jobs:
           clang --version
           lld-link --version
 
+      - name: Compare structure layouts with the Windows SDK
+        run: clang -std=c23 -fsyntax-only tools/windows/layout.c
+
       - name: Build
         run: ./tools/build.ps1
 
+      - name: Tests
+        if: always()
+        run: blood test syspulse.core syspulse.app
+
+      - name: Readings
+        if: always()
+        run: |
+          blood build --release syspulse.probe.main -o syspulse-probe.exe
+          if ($LASTEXITCODE -ne 0) { throw 'probe build failed' }
+          ./syspulse-probe.exe
+
+      - name: Open the window
+        if: always()
+        run: ./tools/windows/screenshot.ps1
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
         with:
           name: syspulse-windows
-          path: syspulse.exe
+          path: |
+            syspulse.exe
+            assets/
+            screenshots/
           retention-days: 7

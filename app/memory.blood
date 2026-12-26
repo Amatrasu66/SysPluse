@@ -35,7 +35,7 @@ priv fn breakdown(mut v: ui.View<Msg>, m: syspulse.core.MemoryMetrics, width: f3
     let cell = ((width - 16.0 * (per_row - 1).to_f32()) / per_row.to_f32()).floor()
     let parts: Vec<(str, str, Option<ui.Color>)> = [
         ("Used", syspulse.core.bytes_text(m.used), .Some(look.ink.accent)), ("Reclaimable cache", syspulse.core.bytes_text(reclaimable), .Some(look.ink.muted))
-        ("Free", syspulse.core.bytes_text(free), .Some(look.ink.shade)), ("Swap", swap_text(m), .None)
+        ("Free", syspulse.core.bytes_text(free), .Some(look.ink.shade)), (here("Swap", "Page file"), swap_text(m), .None)
     ]
     for r in 0..rows_of(parts.len(), per_row) {
         v.row_ix(r, ui.Box { gap: 16.0 }) { mut v =>
@@ -51,6 +51,9 @@ priv fn method(m: syspulse.core.MemoryMetrics) -> str {
     if m.estimated {
         return "This kernel doesn't report MemAvailable, so available memory is estimated as free plus buffers and cache. Used is total minus that estimate."
     }
+    if std.os.target() is .Windows {
+        return "Used is total minus available, as in Task Manager. Available includes old file contents that Windows keeps in case they're needed again and drops when a program asks for memory. A process's figure is its private working set."
+    }
     "Used is total minus available. Available is the kernel's own estimate (MemAvailable) of what programs can still claim without swapping, so file cache it can give back isn't counted as used."
 }
 
@@ -58,7 +61,7 @@ priv fn holders(mut v: ui.View<Msg>, snap: syspulse.core.Snapshot, m: syspulse.c
     section(mut v, "holders", w, "Holding the most", look) { mut v =>
         let list = match snap.processes {
             .Ok(l) => l
-            .Err(e) => { problem(mut v, "The process list couldn't be read from /proc.", e, look); return }
+            .Err(e) => { problem(mut v, NO_PROCESS_LIST, e, look); return }
         }
         let order = syspulse.core.select(list.items, "", syspulse.core.SortOrder { key: .Memory, descending: true })
         let rows: Vec<(str, str, str)> = []
@@ -75,7 +78,7 @@ priv fn counting(mut v: ui.View<Msg>, m: syspulse.core.MemoryMetrics, w: f32, lo
         v.text_box("why", method(m), .Fill, .Hug, look.dim)
         v.col("facts", ui.Box {}) { mut v =>
             fact(mut v, "available", "Available", syspulse.core.bytes_text(m.available), look)
-            fact(mut v, "cached", "Buffers and cache", syspulse.core.bytes_text(m.cached), look)
+            fact(mut v, "cached", here("Buffers and cache", "Standby and cache"), syspulse.core.bytes_text(m.cached), look)
         }
     }
 }
@@ -83,7 +86,7 @@ priv fn counting(mut v: ui.View<Msg>, m: syspulse.core.MemoryMetrics, w: f32, lo
 pub fn memory_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, extra: f32, look: Look) {
     let m = match snap.memory {
         .Ok(m) => m
-        .Err(e) => { problem(mut v, "Memory figures couldn't be read from /proc/meminfo.", e, look); return }
+        .Err(e) => { problem(mut v, here("Memory figures couldn't be read from /proc/meminfo.", "Windows didn't give the memory figures."), e, look); return }
     }
     v.col("breakdown", ui.Box { gap: 16.0 }) { mut v => breakdown(mut v, m, w, look) }
     level_panel(mut v, s, s.memory, .Percent, memory_reading(snap), w, 168.0 + extra, look)

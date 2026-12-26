@@ -22,17 +22,23 @@ const NAME_MIN: f32 = 104.0
 
 /// The columns shown at table width `w`, each with its final width.
 pub fn columns_for(w: f32) -> Vec<Column> {
+    let known: Vec<Column> = []
+    for c in COLUMNS {
+        // Windows doesn't tell ordinary programs about each process's traffic.
+        if std.os.target() is .Windows && (c.key == .Down || c.key == .Up) { continue }
+        known.push(c.clone())
+    }
     let used = 2.0 * ROW_PAD
     let shown: u64 = 0
     for rank in 0..4u64 {
         let more: f32 = 0.0
-        for c in COLUMNS { if c.rank == rank && c.key != .Name { more += c.width + CELL_GAP } }
+        for c in known { if c.rank == rank && c.key != .Name { more += c.width + CELL_GAP } }
         if rank > 0 && used + more + NAME_MIN > w { break }
         used += more
         shown = rank
     }
     let out: Vec<Column> = []
-    for c in COLUMNS { if c.rank <= shown { out.push(c.clone()) } }
+    for c in known { if c.rank <= shown { out.push(c.clone()) } }
     for c in mut out { if c.key == .Name { c.width = w - used } }
     out
 }
@@ -57,7 +63,7 @@ priv fn target_text(s: State, t: Target) -> str {
     let who = "${t.name}, PID ${t.pid}"
     if t.asking is .Some(g) {
         return match g {
-            .End => "End $who? It's asked to close, and may lose work that isn't saved."
+            .End => here("End $who? It's asked to close, and may lose work that isn't saved.", "End $who? Its windows are asked to close, and it may ask you about work that isn't saved.")
             .Kill => "Force stop $who? It stops at once and loses anything that isn't saved."
         }
     }
@@ -126,7 +132,7 @@ priv fn head(mut v: ui.View<Msg>, order: syspulse.core.SortOrder, columns: Vec<C
 pub fn processes_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, look: Look) {
     let list = match snap.processes {
         .Ok(l) => l
-        .Err(e) => { problem(mut v, "The process list couldn't be read from /proc.", e, look); return }
+        .Err(e) => { problem(mut v, NO_PROCESS_LIST, e, look); return }
     }
     let order = syspulse.core.select(list.items, s.query, s.order)
     let columns = columns_for(w)
@@ -157,5 +163,5 @@ pub fn processes_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapsho
         }
     }
     if s.target is .Some(t) { target_bar(mut v, s, t, look); return }
-    v.text("note", "Choose a process to end it. 100% CPU is one logical CPU fully busy. Memory counts shared pages in every process that uses them. Download and upload count TCP, for your own processes.", look.small)
+    v.text("note", here("Choose a process to end it. 100% CPU is one logical CPU fully busy. Memory counts shared pages in every process that uses them. Download and upload count TCP, for your own processes.", "Choose a process to end it. 100% CPU is one logical CPU fully busy, where Task Manager shows a share of all of them. Windows names the user only for your own processes, unless SysPulse runs as administrator."), look.small)
 }

@@ -45,7 +45,7 @@ priv fn subtitle(s: State, snap: syspulse.core.Snapshot) -> str {
             let out = (s.host.hostname ?? "This computer").clone()
             if s.host.distro is .Some(d) { out.push(", $d") }
             if snap.system is .Ok(m) { out.push(", up ${syspulse.core.uptime_text(m.uptime_s)}") }
-            if s.host.kernel is .Some(k) { out.push(", kernel $k") }
+            if s.host.kernel is .Some(k) { out.push(", ${here("kernel", "version")} $k") }
             move out
         }
         .Cpu => (s.host.cpu_model ?? "").clone()

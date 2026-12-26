@@ -9,6 +9,8 @@ pub enum BusySource {
     Driver
     /// Added up over the programs this user may inspect.
     Programs
+    /// Windows' own sum over all programs.
+    System
 }
 
 pub struct Gpu {

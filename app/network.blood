@@ -2,9 +2,13 @@ namespace syspulse.app
 
 /// The programs moving the most data over TCP.
 priv fn by_program(mut v: ui.View<Msg>, snap: syspulse.core.Snapshot, w: f32, look: Look) {
+    if std.os.target() is .Windows {
+        v.text_box("scope", "Windows only tells administrators' tools how much each program sends and receives.", .Fill, .Hug, look.dim)
+        return
+    }
     let list = match snap.processes {
         .Ok(l) => l
-        .Err(e) => { problem(mut v, "The process list couldn't be read from /proc.", e, look); return }
+        .Err(e) => { problem(mut v, NO_PROCESS_LIST, e, look); return }
     }
     if snap.sockets is .Err(e) { problem(mut v, "The kernel didn't answer a request for its TCP connections.", e, look); return }
     let rows: Vec<(str, str, str)> = []
@@ -32,7 +36,7 @@ priv fn busier(a: syspulse.core.ProcessInfo, b: syspulse.core.ProcessInfo) -> Or
 pub fn network_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, extra: f32, look: Look) {
     let net = match snap.network {
         .Ok(n) => n
-        .Err(e) => { problem(mut v, "Interface counters couldn't be read from /proc/net/dev.", e, look); return }
+        .Err(e) => { problem(mut v, here("Interface counters couldn't be read from /proc/net/dev.", "Windows didn't list the network interfaces."), e, look); return }
     }
     let .Some(shown) = s.interface() else {
         v.text("none", "There are no network interfaces besides loopback", look.dim)
@@ -40,8 +44,8 @@ pub fn network_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot,
     }
     let names: Vec<(str, str)> = []
     for i in net.interfaces { names.push((i.name.clone(), i.name.clone())) }
-    // Names are at most 15 bytes, so a button is at most about 170 pt.
-    picker(mut v, look, names, shown.name, w, 170.0) { name => .Pick { name: name.clone() } }
+    // Linux names are at most 15 bytes, which takes about 170 pt. Windows' are whole words.
+    picker(mut v, look, names, shown.name, w, if std.os.target() is .Windows { 260.0 } else { 170.0 }) { name => .Pick { name: name.clone() } }
     let up = Side { label: "Down", rate: shown.rx_rate, total: "${syspulse.core.bytes_text(shown.rx_total)} received" }
     let down = Side { label: "Up", rate: shown.tx_rate, total: "${syspulse.core.bytes_text(shown.tx_total)} sent" }
     flow_panel(mut v, s, s.shown_traffic(), up, down, w, 240.0 + extra, look)

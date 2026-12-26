@@ -42,7 +42,7 @@ pub fn sensors_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot,
     let at = Columns.new(w)
     let found = snap.sensors
     if found.temperatures.is_empty() {
-        v.text_box("cool", "This computer reports no temperatures. Virtual machines usually don't, and some desktops need a driver module such as nct6775.", .Fill, .Hug, look.dim)
+        v.text_box("cool", here("This computer reports no temperatures. Virtual machines usually don't, and some desktops need a driver module such as nct6775.", "This computer's firmware gives Windows no temperatures. Most desktops and virtual machines don't, and reading the processor's own sensor takes a driver that SysPulse doesn't install."), .Fill, .Hug, look.dim)
     } else {
         level_panel(mut v, s, s.heat, .Celsius, heat_reading(snap), w, 160.0 + extra, look)
         section(mut v, "temperatures", w, "Temperatures", look) { mut v =>

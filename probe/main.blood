@@ -61,7 +61,7 @@ priv fn report(host: syspulse.core.HostInfo, s: syspulse.core.Snapshot) -> str {
 }
 
 pub fn main() fails { std.sys.IoError } {
-    provide { std.sys.Host, syspulse.core.StatvfsSys, syspulse.core.LinuxSys, syspulse.core.Disks.Live, syspulse.core.Sockets.Live } {
+    provide { std.sys.Host, syspulse.core.StatvfsSys, syspulse.core.LinuxSys, syspulse.core.WinSys, syspulse.core.Disks.Live, syspulse.core.Sockets.Live } {
         let host = syspulse.core.read_host()
         let c = syspulse.core.Collector.new()
         let _ = c.refresh()

@@ -2,6 +2,7 @@ namespace syspulse.app
 
 /// Where the busy figure comes from, or why there isn't one.
 priv fn busy_method(g: syspulse.core.Gpu) -> str {
+    if g.source == .System { return "Windows adds up the time each program's work kept the busiest engine going, as in Task Manager." }
     if g.source == .Driver { return "The driver reports how busy the whole card is." }
     if g.busy.is_none() {
         let driver = if g.driver.is_empty() { "This card's driver" } else { "The ${g.driver} driver" }
@@ -19,8 +20,13 @@ priv fn clock_text(g: syspulse.core.Gpu) -> str {
 
 priv fn card_facts(mut v: ui.View<Msg>, g: syspulse.core.Gpu, look: Look) {
     v.col("facts", ui.Box {}) { mut v =>
-        fact(mut v, "driver", "Driver", if g.driver.is_empty() { "Unknown" } else { g.driver }, look)
-        fact(mut v, "clock", "Clock now", clock_text(g), look)
+        // Windows gives neither.
+        if g.source == .System {
+            if g.memory_used.is_none() { fact(mut v, "memory", "Graphics memory", "Shared with the computer's own memory", look) }
+        } else {
+            fact(mut v, "driver", "Driver", if g.driver.is_empty() { "Unknown" } else { g.driver }, look)
+            fact(mut v, "clock", "Clock now", clock_text(g), look)
+        }
         if g.memory_used is .Some(used) && g.memory_total is .Some(total) {
             fact(mut v, "memory", "Graphics memory", "${syspulse.core.bytes_text(used)} of ${syspulse.core.bytes_text(total)}", look)
         }
@@ -29,7 +35,7 @@ priv fn card_facts(mut v: ui.View<Msg>, g: syspulse.core.Gpu, look: Look) {
 
 pub fn gpu_page(mut v: ui.View<Msg>, s: State, snap: syspulse.core.Snapshot, w: f32, extra: f32, look: Look) {
     let .Some(g) = s.gpu() else {
-        v.text_box("none", "No graphics card was found under /sys/class/drm", .Fill, .Hug, look.dim)
+        v.text_box("none", here("No graphics card was found under /sys/class/drm", "Windows gives no figures for a graphics card. It needs a card with a WDDM 2.0 driver or newer."), .Fill, .Hug, look.dim)
         return
     }
     if snap.gpus.len() > 1 {

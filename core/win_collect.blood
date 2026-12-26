@@ -1,0 +1,444 @@
+/// The Windows readings, in the same `Snapshot` as the Linux ones. What Windows keeps from ordinary
+/// users, such as each program's network use, is reported as unavailable.
+namespace syspulse.core
+
+const PAGE: u64 = 4096
+/// Disk numbers rarely go past the first few, and trying one that doesn't exist costs next to nothing.
+priv const MOST_DISKS: u64 = 16
+priv const MACHINE: u64 = 0xFFFF_FFFF_8000_0002 // HKEY_LOCAL_MACHINE
+priv const ANY_VALUE: u32 = 0xFFFF // RRF_RT_ANY
+priv const DIRECTX: str = "SOFTWARE\\Microsoft\\DirectX"
+
+/// What the Windows readings carry from one refresh to the next. Counters are handles into `query`.
+pub struct WinState {
+    query: u64 = 0
+    engines: u64 = 0
+    card_memory: u64 = 0
+    speed: u64 = 0
+    empty: u64 = 0
+    zones: u64 = 0
+    base_mhz: u64 = 0
+    /// Account names by security identifier.
+    accounts: Map<str, str> = []
+    models: Map<u64, str> = []
+}
+
+/// A value from the registry's machine half, as bytes cut to their length.
+priv fn registry(path: str, name: str) -> Option<Vec<u8>> needs { WinSys } {
+    if std.os.target() is .Windows {
+        let data: Vec<u8> = Vec.filled(1024, 0)
+        let size: u32 = 1024
+        let kind: u32 = 0
+        if WinSys.registry_value(MACHINE, wide(path), wide(name), ANY_VALUE, mut kind, mut data, mut size) != 0 { return .None }
+        data.truncate(size.to_u64())
+        return .Some(data)
+    }
+    .None
+}
+
+priv fn registry_text(path: str, name: str) -> Option<str> needs { WinSys } {
+    let data = registry(path, name)?
+    let text = wide_at(data, 0, data.len() / 2).trim()
+    if text.is_empty() { .None } else { .Some(text) }
+}
+
+priv fn registry_number(path: str, name: str) -> Option<u64> needs { WinSys } {
+    let data = registry(path, name)?
+    if data.len() >= 8 { .Some(word_at(data, 0)) } else if data.len() >= 4 { .Some(int_at(data, 0)) } else { .None }
+}
+
+pub fn win_host() -> HostInfo needs { WinSys } {
+    let out = HostInfo {}
+    if std.os.target() is .Windows {
+        let name: Vec<u16> = Vec.filled(256, 0)
+        let room: u32 = 256
+        if WinSys.computer_name(1, mut name, mut room) != 0 { out.hostname = .Some(narrow(name)) }
+        let version: Vec<u8> = Vec.filled(276, 0)
+        put_int(mut version, 0, 276)
+        let build: u64 = 0
+        if WinSys.system_version(mut version) == 0 {
+            build = int_at(version, 12)
+            out.kernel = .Some("${int_at(version, 4)}.${int_at(version, 8)}.$build")
+        }
+        let current = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"
+        out.distro = .Some(win_edition(registry_text(current, "ProductName") ?? "Windows", registry_text(current, "DisplayVersion") ?? "", build))
+        out.cpu_model = registry_text("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "ProcessorNameString")
+        out.arch = .Some("x86_64")
+    }
+    out
+}
+
+/// Zero when this version of Windows, or this computer, doesn't have the counter.
+priv fn add_counter(query: u64, path: str) -> u64 needs { WinSys } {
+    if std.os.target() is .Windows {
+        let counter: u64 = 0
+        if WinSys.counters_add(query, wide(path), 0, mut counter) == 0 { return counter }
+    }
+    0
+}
+
+pub fn win_start() -> WinState needs { WinSys } {
+    let w = WinState {}
+    if std.os.target() is .Windows {
+        w.base_mhz = registry_number("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "~MHz") ?? 0
+        let query: u64 = 0
+        if WinSys.counters_open(.None, 0, mut query) != 0 { return w }
+        w.query = query
+        w.engines = add_counter(query, "\\GPU Engine(*)\\Utilization Percentage")
+        w.card_memory = add_counter(query, "\\GPU Adapter Memory(*)\\Dedicated Usage")
+        w.speed = add_counter(query, "\\Processor Information(_Total)\\% Processor Performance")
+        w.empty = add_counter(query, "\\Memory\\Free & Zero Page List Bytes")
+        w.zones = add_counter(query, "\\Thermal Zone Information(*)\\High Precision Temperature")
+    }
+    w
+}
+
+/// Blood frees a buffer after its last use, even when Windows left addresses into it. Deferring this
+/// makes the end of the block that last use.
+priv fn keep<T>(_v: T) {}
+
+/// Every instance of a counter with its value.
+priv fn read_counter(counter: u64) -> Vec<(str, f64)> needs { WinSys } {
+    let out: Vec<(str, f64)> = []
+    if counter == 0 { return out }
+    if std.os.target() is .Windows {
+        // PDH_FMT_DOUBLE | PDH_FMT_NOCAP100
+        let format: u32 = 0x8200
+        let page: Vec<u8> = Vec.filled(COUNTER_ENTRY, 0)
+        let size: u32 = 0
+        let count: u32 = 0
+        // Asked with no room, it answers PDH_MORE_DATA and the size it wants.
+        if WinSys.counter_values(counter, format, mut size, mut count, mut page) != -2147481646 { return out }
+        let values: Vec<u8> = Vec.filled(size.to_u64(), 0)
+        // The names are inside this block, and are copied out below.
+        defer keep(values)
+        if WinSys.counter_values(counter, format, mut size, mut count, mut values) != 0 { return out }
+        let name: Vec<u16> = Vec.filled(256, 0)
+        for c in win_counters(values, count.to_u64()) {
+            name[0] = 0
+            let _ = WinSys.copy_text(mut name, win_address(c.name_at), 256)
+            out.push((narrow(name), c.value))
+        }
+    }
+    out
+}
+
+priv fn single(values: Vec<(str, f64)>) -> Option<f64> { if values.is_empty() { .None } else { .Some(values[0].1) } }
+
+/// Asks NtQuerySystemInformation, with more room each time it says there's too little.
+priv fn query_system(class: u32, start: u64) -> Vec<u8> needs { WinSys } fails { CollectError } {
+    if std.os.target() is .Windows {
+        let size = start
+        for _ in 0..8 {
+            let into: Vec<u8> = Vec.filled(size, 0)
+            let needed: u32 = 0
+            let status = WinSys.query_system(class, mut into, size.to_u32(), mut needed)
+            if status == 0 {
+                into.truncate(std.num.min(needed.to_u64(), size))
+                return into
+            }
+            // STATUS_INFO_LENGTH_MISMATCH
+            if status != -1073741820 { fail CollectError.Io }
+            // Processes can start in between, so a little is added.
+            size = std.num.max(needed.to_u64() + 65536, size * 2)
+        }
+    }
+    fail CollectError.Unavailable
+}
+
+priv fn win_collect_cpu(mut c: Collector) -> CpuMetrics needs { WinSys } fails { CollectError } {
+    let sample = win_cpu(query_system(8, CORE_ENTRY * 256)?)
+    if sample.cores.is_empty() { fail CollectError.Parse }
+    let mhz: Option<u64> = .None
+    if single(read_counter(c.win.speed)) is .Some(percent) && c.win.base_mhz > 0 && percent > 0.0 {
+        mhz = .Some((percent * c.win.base_mhz.to_f64() / 100.0).to_u64())
+    }
+    let out = cpu_metrics(c.cpu, sample, mhz)
+    c.cpus = sample.cores.len()
+    c.cpu = .Some(sample)
+    out
+}
+
+priv fn win_collect_memory(w: WinState) -> MemoryMetrics needs { WinSys } fails { CollectError } {
+    if std.os.target() is .Windows {
+        let status: Vec<u8> = Vec.filled(64, 0)
+        put_int(mut status, 0, 64)
+        if WinSys.memory_status(mut status) == 0 { fail CollectError.Io }
+        let empty: Option<u64> = .None
+        if single(read_counter(w.empty)) is .Some(n) { empty = .Some(n.to_u64()) }
+        // A computer without a page file has no list.
+        let files = query_system(18, 4096) ?? []
+        return win_memory(status, empty, win_page_files(files, PAGE))
+    }
+    fail CollectError.Unavailable
+}
+
+priv fn win_collect_network(mut c: Collector) -> NetworkMetrics needs { WinSys, std.sys.Clock } fails { CollectError } {
+    if std.os.target() is .Windows {
+        let table: Vec<u8> = Vec.filled(65536, 0)
+        let size: u32 = 65536
+        let status = WinSys.interface_table(mut table, mut size, 0)
+        // ERROR_INSUFFICIENT_BUFFER
+        if status == 122 {
+            table = Vec.filled(size.to_u64(), 0)
+            status = WinSys.interface_table(mut table, mut size, 0)
+        }
+        // ERROR_NO_DATA
+        if status == 232 { return NetworkMetrics { interfaces: [], primary: .None } }
+        if status != 0 { fail CollectError.Io }
+        let now = std.sys.Clock.now()
+        let elapsed = if c.net_at == 0 || now < c.net_at { 0 } else { now - c.net_at }
+        let best: u32 = 0
+        // 8.8.8.8 stands for "the internet"; the answer comes from this computer's own routes.
+        let routed = WinSys.best_interface(0x0808_0808, mut best) == 0
+        let interfaces: Vec<InterfaceMetrics> = []
+        let counters: Vec<NetCounters> = []
+        let primary: Option<str> = .None
+        for index in win_interface_indexes(table) {
+            let row: Vec<u8> = Vec.filled(INTERFACE_ROW, 0)
+            put_int(mut row, 8, index)
+            if WinSys.interface_entry(mut row) != 0 { continue }
+            let .Some(i) = win_interface(row) else { continue }
+            let n = NetCounters { name: i.name.clone(), rx: i.rx, tx: i.tx }
+            if routed && i.index == best.to_u64() { primary = .Some(i.name.clone()) }
+            interfaces.push(interface_metrics(c.net, n, elapsed, i.state.clone()))
+            counters.push(n)
+        }
+        c.net = counters
+        c.net_at = now
+        return NetworkMetrics { interfaces, primary }
+    }
+    fail CollectError.Unavailable
+}
+
+priv fn win_volume(letter: str) -> Option<FilesystemInfo> needs { WinSys } {
+    if std.os.target() is .Windows {
+        let root = wide("$letter:\\")
+        let point = "$letter:"
+        // Two and up are removable, fixed, network, optical and memory drives.
+        let kind = WinSys.drive_kind(root)
+        if kind < 2 || kind == 5 { return .None }
+        if kind == 4 { return .Some(FilesystemInfo { mount: Mount { device: "Network drive", point, kind: "network" }, usage: .Remote }) }
+        let label: Vec<u16> = Vec.filled(261, 0)
+        let system: Vec<u16> = Vec.filled(261, 0)
+        let serial: u32 = 0
+        let longest: u32 = 0
+        let flags: u32 = 0
+        let known = WinSys.volume_information(root, mut label, 261, mut serial, mut longest, mut flags, mut system, 261) != 0
+        // A card reader without a card.
+        if !known && kind == 2 { return .None }
+        let name = narrow(label)
+        let mount = Mount { device: if name.is_empty() { "Local disk" } else { name }, point, kind: narrow(system) }
+        let available: u64 = 0
+        let total: u64 = 0
+        let free: u64 = 0
+        if WinSys.free_space(root, mut available, mut total, mut free) == 0 || total == 0 || free > total {
+            // ERROR_ACCESS_DENIED, or a drive locked with BitLocker.
+            let code = WinSys.last_error()
+            return .Some(FilesystemInfo { mount, usage: .Failed(if code == 5 || code == 0x8031_0000 { .Denied } else { .Unavailable }) })
+        }
+        return .Some(FilesystemInfo { mount, usage: .Known(Capacity { total, used: total - free, available: std.num.min(available, free) }) })
+    }
+    .None
+}
+
+priv fn win_collect_storage() -> Vec<FilesystemInfo> needs { WinSys } {
+    let out: Vec<FilesystemInfo> = []
+    if std.os.target() is .Windows {
+        // SEM_FAILCRITICALERRORS
+        let old: u32 = 0
+        let _ = WinSys.set_error_mode(1, mut old)
+        let drives = WinSys.drives()
+        let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        for i in 0..26 {
+            if (drives.to_u64() >> i) & 1 == 0 { continue }
+            if win_volume(letters[i..(i + 1)]) is .Some(f) { out.push(f) }
+        }
+    }
+    out
+}
+
+priv fn win_collect_disks(mut c: Collector) -> Vec<DiskActivity> needs { WinSys, std.sys.Clock } fails { CollectError } {
+    let out: Vec<DiskActivity> = []
+    if std.os.target() is .Windows {
+        let now = std.sys.Clock.now()
+        let elapsed = if c.disks_at == 0 || now < c.disks_at { 0 } else { now - c.disks_at }
+        let counters: Vec<DiskCounters> = []
+        for i in 0..MOST_DISKS {
+            // No access rights are asked for: the counters and the model don't need any.
+            let disk = WinSys.open_device(wide("\\\\.\\PhysicalDrive$i"), 0, 3, .None, 3, 0, 0)
+            if disk == std.u64.MAX { continue }
+            defer { let _ = WinSys.close_handle(disk) }
+            let returned: u32 = 0
+            if !c.win.models.contains(i) {
+                // IOCTL_STORAGE_QUERY_PROPERTY for StorageDeviceProperty
+                let about: Vec<u8> = Vec.filled(1024, 0)
+                let ask: Vec<u8> = Vec.filled(12, 0)
+                let known = WinSys.device_control(disk, 0x2D1400, ask, 12, mut about, 1024, mut returned, .None) != 0
+                c.win.models.insert(i, if known { win_disk_model(about) ?? "" } else { "" })
+            }
+            // IOCTL_DISK_PERFORMANCE
+            let figures: Vec<u8> = Vec.filled(88, 0)
+            let nothing: Vec<u8> = Vec.filled(4, 0)
+            if WinSys.device_control(disk, 0x70020, nothing, 0, mut figures, 88, mut returned, .None) == 0 { continue }
+            let d = win_disk("Disk $i", figures)
+            let model = c.win.models.get_cloned(i) ?? ""
+            out.push(disk_activity(c.disks, d, elapsed, if model.is_empty() { .None } else { .Some(model) }))
+            counters.push(d)
+        }
+        c.disks = counters
+        c.disks_at = now
+    }
+    out
+}
+
+/// Who a process belongs to. Windows only says so for the user's own, unless run as administrator.
+priv fn win_owner(mut w: WinState, pid: u64) -> Option<str> needs { WinSys } {
+    if std.os.target() is .Windows {
+        // PROCESS_QUERY_LIMITED_INFORMATION
+        let process = WinSys.open_process(0x1000, 0, pid.to_u32())
+        if process == 0 { return .None }
+        defer { let _ = WinSys.close_handle(process) }
+        let token: u64 = 0
+        // TOKEN_QUERY
+        if WinSys.open_token(process, 8, mut token) == 0 { return .None }
+        defer { let _ = WinSys.close_handle(token) }
+        // TOKEN_USER: a pointer and flags, with the identifier itself behind them.
+        let about: Vec<u8> = Vec.filled(256, 0)
+        let needed: u32 = 0
+        if WinSys.token_information(token, 1, mut about, 256, mut needed) == 0 || needed <= 16 || needed > 256 { return .None }
+        let sid = about[16..needed.to_u64()]
+        let key = std.enc.hex_str(sid)
+        if w.accounts.get_cloned(key) is .Some(known) { return if known.is_empty() { .None } else { .Some(known) } }
+        let name: Vec<u16> = Vec.filled(257, 0)
+        let domain: Vec<u16> = Vec.filled(257, 0)
+        let name_room: u32 = 257
+        let domain_room: u32 = 257
+        let kind: u32 = 0
+        let found = WinSys.account_name(.None, sid, mut name, mut name_room, mut domain, mut domain_room, mut kind) != 0
+        let text = if found { narrow(name) } else { "" }
+        w.accounts.insert(key, text.clone())
+        return if text.is_empty() { .None } else { .Some(text) }
+    }
+    .None
+}
+
+priv fn win_collect_processes(mut c: Collector, graphics: WinGraphics) -> ProcessList needs { WinSys, std.sys.Clock } fails { CollectError } {
+    let items: Vec<ProcessInfo> = []
+    if std.os.target() is .Windows {
+        let list = query_system(5, 1_048_576)?
+        // The names are inside this block, and are copied out below.
+        defer keep(list)
+        let now = std.sys.Clock.now()
+        let elapsed = if c.processes_at == 0 || now < c.processes_at { 0 } else { now - c.processes_at }
+        let seen: Map<u64, SeenProcess> = Map.new()
+        let name: Vec<u16> = Vec.filled(1024, 0)
+        for p in win_processes(list)? {
+            // Process 0 isn't one: it stands for the time the processors had nothing to do.
+            if p.pid == 0 { continue }
+            name[0] = 0
+            let room = std.num.min(p.name_units + 1, 1024).to_i32()
+            let _ = WinSys.copy_text(mut name, win_address(p.name_at), room)
+            let cpu: Option<f64> = .None
+            let user: Option<str> = .None
+            if c.seen.get_cloned(p.pid) is .Some(old) && old.started == p.started {
+                cpu = process_percent(old.ticks, p.ticks, elapsed, WIN_HZ, c.cpus)
+                user = old.user.clone()
+            } else {
+                user = win_owner(mut c.win, p.pid)
+            }
+            seen.insert(p.pid, SeenProcess { started: p.started, ticks: p.ticks, user: user.clone() })
+            items.push(ProcessInfo { pid: p.pid, started: p.started, name: narrow(name), user, state: p.state, cpu, memory: p.memory, gpu: graphics.processes.get_cloned(p.pid) })
+        }
+        c.seen = seen
+        c.processes_at = now
+    }
+    ProcessList { items, unreadable: 0 }
+}
+
+/// Name and memory size of a graphics card, from the list Direct3D keeps in the registry.
+priv fn win_card(card: u64) -> (str, Option<u64>) needs { WinSys } {
+    if std.os.target() is .Windows {
+        let key: u64 = 0
+        // KEY_READ
+        if WinSys.registry_open(MACHINE, wide(DIRECTX), 0, 0x20019, mut key) != 0 { return ("Graphics card", .None) }
+        defer { let _ = WinSys.registry_close(key) }
+        for i in 0..64u32 {
+            let name: Vec<u16> = Vec.filled(256, 0)
+            let room: u32 = 256
+            if WinSys.registry_child(key, i, mut name, mut room, .None, .None, .None, .None) != 0 { break }
+            let path = "$DIRECTX\\${narrow(name)}"
+            if registry_number(path, "AdapterLuid") != .Some(card) { continue }
+            return (registry_text(path, "Description") ?? "Graphics card", registry_number(path, "DedicatedVideoMemory"))
+        }
+    }
+    ("Graphics card", .None)
+}
+
+priv fn win_collect_gpus(mut c: Collector, graphics: WinGraphics) -> Vec<Gpu> needs { WinSys } {
+    let out: Vec<Gpu> = []
+    for (name, used) in read_counter(c.win.card_memory) {
+        let .Some(card) = win_gpu_adapter(name) else { continue }
+        let slot = "$card"
+        let known = c.cards.find_index { k => k.slot == slot }
+        if known.is_none() {
+            let (label, memory) = win_card(card)
+            c.cards.push(Card { path: "", slot: slot.clone(), name: label, driver: "", memory })
+        }
+        let k = c.cards[known ?? (c.cards.len() - 1)]
+        // Windows always lists its own software renderer.
+        if k.name == "Microsoft Basic Render Driver" { continue }
+        // Cards that share the computer's memory have next to none of their own, so there's no use to show.
+        let own: Option<u64> = if k.memory is .Some(m) && m >= 268_435_456 { k.memory } else { .None }
+        out.push(Gpu {
+            slot, name: k.name.clone(), driver: "", busy: .Some(graphics.cards.get_cloned(card) ?? 0.0), source: .System
+            mhz: .None, max_mhz: .None
+            memory_used: if own.is_some() { .Some(used.to_u64()) } else { .None }, memory_total: own
+        })
+    }
+    out
+}
+
+priv fn win_collect_sensors(w: WinState) -> Sensors needs { WinSys } {
+    let out = Sensors { temperatures: [], fans: [] }
+    for (name, tenths) in read_counter(w.zones) {
+        if win_temperature(name, tenths) is .Some(t) { out.temperatures.push(t) }
+    }
+    out
+}
+
+priv fn win_collect_batteries() -> Vec<Battery> needs { WinSys } {
+    let out: Vec<Battery> = []
+    if std.os.target() is .Windows {
+        let state: Vec<u8> = Vec.filled(32, 0)
+        // SystemBatteryState adds up all batteries.
+        if WinSys.power_information(5, .None, 0, mut state, 32) == 0 && win_battery(state) is .Some(b) { out.push(b) }
+    }
+    out
+}
+
+pub fn win_refresh(mut c: Collector) -> Snapshot needs { WinSys, std.sys.Clock } {
+    let start = std.sys.Clock.now()
+    let uptime_s: u64 = 0
+    if std.os.target() is .Windows {
+        if c.win.query != 0 { let _ = WinSys.counters_collect(c.win.query) }
+        uptime_s = WinSys.tick_count() / 1000
+    }
+    let cpu = try win_collect_cpu(mut c)
+    let memory = try win_collect_memory(c.win)
+    let network = try win_collect_network(mut c)
+    let graphics = win_graphics(read_counter(c.win.engines))
+    let processes = try win_collect_processes(mut c, graphics)
+    let disks = try win_collect_disks(mut c)
+    let gpus = win_collect_gpus(mut c, graphics)
+    let storage = win_collect_storage()
+    let sensors = win_collect_sensors(c.win)
+    let batteries = win_collect_batteries()
+    let at_ns = std.sys.Clock.now()
+    c.seq += 1
+    Snapshot {
+        seq: c.seq, at_ns, took_ns: if at_ns > start { at_ns - start } else { 0 }
+        cpu, memory, network, storage: .Ok(storage), processes, system: .Ok(SystemMetrics { uptime_s, load: .None })
+        disks, gpus, sensors, batteries, sockets: .Err(.Unavailable)
+    }
+}

@@ -3,6 +3,20 @@
 Package {
     name: "syspulse.core"
     caps: []
-    test_caps: [.Fs, .Clock]
-    ffi: Ffi { symbols: ["statvfs", "socket", "connect", "setsockopt", "read", "write", "close", "getuid", "pidfd_open", "pidfd_send_signal"] }
+    test_caps: [.Fs, .Clock, .Process]
+    ffi: Ffi {
+        symbols: [
+            "statvfs", "socket", "connect", "setsockopt", "read", "write", "close", "getuid", "pidfd_open", "pidfd_send_signal",
+            "GetLastError", "CloseHandle", "GetTickCount64", "GetCurrentProcessId", "SetThreadErrorMode",
+            "lstrcpynW", "GetModuleFileNameW", "GetComputerNameExW", "NtQuerySystemInformation", "RtlGetVersion",
+            "GlobalMemoryStatusEx", "CallNtPowerInformation", "OpenProcess", "GetProcessTimes", "IsProcessCritical",
+            "TerminateProcess", "OpenProcessToken", "GetTokenInformation", "LookupAccountSidW", "RegOpenKeyExW",
+            "RegEnumKeyExW", "RegGetValueW", "RegCloseKey", "GetLogicalDrives", "GetDriveTypeW",
+            "GetVolumeInformationW", "GetDiskFreeSpaceExW", "CreateFileW", "DeviceIoControl", "GetIfTable",
+            "GetIfEntry2", "GetBestInterface", "PdhOpenQueryW", "PdhAddEnglishCounterW", "PdhCollectQueryData",
+            "PdhGetFormattedCounterArrayW", "FindWindowExW", "GetWindowThreadProcessId", "IsWindowVisible", "PostMessageW",
+            "CreateWindowExW", "LoadIconW", "Shell_NotifyIconW", "MessageBoxW",
+        ]
+        windows: Link { libs: ["ntdll", "advapi32", "iphlpapi", "powrprof", "pdh", "shell32", "user32"] }
+    }
 }

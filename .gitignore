@@ -21,3 +21,7 @@
 *.log
 .claude/settings.local.json
 /.deps/
+/syspulse.exe
+/syspulse-probe.exe
+/screenshots/
+*.pdb

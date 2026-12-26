@@ -1,0 +1,199 @@
+/// Buffers built the way Windows fills them, so these run on any system.
+namespace syspulse.core
+
+test "processor times leave the idle part out of kernel time" {
+    let b: Vec<u8> = Vec.filled(96, 0)
+    // idle, kernel including idle, user
+    put_word(mut b, 0, 700)
+    put_word(mut b, 8, 900)
+    put_word(mut b, 16, 100)
+    put_word(mut b, 48, 1000)
+    put_word(mut b, 56, 1000)
+    let s = win_cpu(b)
+    assert s.cores.len() == 2 && s.cores[1].id == 1
+    assert s.cores[0].times == CpuTimes { user: 100, system: 200, idle: 700 }
+    assert s.all.total() == 2000 && s.all.idle_total() == 1700
+}
+
+priv fn put_process(mut b: [u8], at: u64, next: u64, pid: u64, states: Vec<(u64, u64)>) {
+    put_int(mut b, at, next)
+    put_int(mut b, at + 4, states.len())
+    put_word(mut b, at + 8, 4096 * pid)
+    put_word(mut b, at + 32, 500 + pid)
+    put_word(mut b, at + 40, 30)
+    put_word(mut b, at + 48, 12)
+    put_int(mut b, at + 56, 14)
+    put_word(mut b, at + 64, 0xABCD)
+    put_word(mut b, at + 80, pid)
+    for i in 0..states.len() {
+        put_int(mut b, at + 256 + i * 80 + 68, states[i].0)
+        put_int(mut b, at + 256 + i * 80 + 72, states[i].1)
+    }
+}
+
+test "the process list is walked by its offsets" {
+    let b: Vec<u8> = Vec.filled(1500, 0)
+    put_process(mut b, 0, 500, 4, [(5, 7), (2, 0)])
+    put_process(mut b, 500, 500, 88, [(5, 5), (5, 5)])
+    put_process(mut b, 1000, 0, 92, [(5, 5), (5, 6)])
+    let list = win_processes(b)?
+    assert list.len() == 3
+    assert list[0].pid == 4 && list[0].started == 504 && list[0].ticks == 42 && list[0].memory == 16384
+    assert list[0].name_at == 0xABCD && list[0].name_units == 7
+    assert list[0].state == 'R' && list[1].state == 'T' && list[2].state == 'S'
+}
+
+test "a process list that points outside itself is refused" {
+    let b: Vec<u8> = Vec.filled(300, 0)
+    put_process(mut b, 0, 290, 4, [])
+    assert (try win_processes(b)).err() == .Some(CollectError.Parse)
+    assert (try win_processes(b[..100])).err() == .Some(CollectError.Parse)
+}
+
+test "memory that is available but not empty counts as cache" {
+    let b: Vec<u8> = Vec.filled(64, 0)
+    put_word(mut b, 8, 1000)
+    put_word(mut b, 16, 600)
+    let m = win_memory(b, .Some(150), (400, 90))
+    assert m.used == 400 && m.available == 600 && m.free == 150 && m.cached == 450
+    assert m.swap_total == 400 && m.swap_used == 90
+    assert win_memory(b, .None, (0, 0)).cached == 0
+}
+
+test "page files add up" {
+    let b: Vec<u8> = Vec.filled(64, 0)
+    put_int(mut b, 0, 32)
+    put_int(mut b, 4, 100)
+    put_int(mut b, 8, 10)
+    put_int(mut b, 36, 50)
+    put_int(mut b, 40, 5)
+    assert win_page_files(b, 4096) == (150 * 4096, 15 * 4096)
+    assert win_page_files([], 4096) == (0, 0)
+}
+
+priv fn interface_row(name: str, about: str, kind: u64, flags: u8, status: u64) -> Vec<u8> {
+    let b: Vec<u8> = Vec.filled(INTERFACE_ROW, 0)
+    put_int(mut b, 8, 11)
+    put_wide(mut b, 28, 257, name)
+    put_wide(mut b, 542, 257, about)
+    put_int(mut b, 1128, kind)
+    b[1152] = flags
+    put_int(mut b, 1156, status)
+    put_word(mut b, 1208, 5_000_000_000)
+    put_word(mut b, 1280, 70)
+    b
+}
+
+test "only connections people know are listed" {
+    let .Some(i) = win_interface(interface_row("WLAN 2 é", "Intel Wi-Fi", 71, 5, 1)) else { assert false; return }
+    assert i.name == "WLAN 2 é" && i.index == 11 && i.state == "up"
+    assert i.rx == 5_000_000_000 && i.tx == 70
+    // Unplugged hardware stays listed; a software adapter only while it's in use.
+    assert win_interface(interface_row("Ethernet", "Realtek", 6, 5, 2)).is_some()
+    assert win_interface(interface_row("VPN", "WireGuard", 53, 0, 1)).is_some()
+    assert win_interface(interface_row("VPN", "WireGuard", 53, 0, 2)).is_none()
+    assert win_interface(interface_row("Loopback", "Loopback", 24, 0, 1)).is_none()
+    assert win_interface(interface_row("Ethernet-QoS", "Filter", 6, 2, 1)).is_none()
+    assert win_interface(interface_row("Local Area Connection* 3", "WAN Miniport (IP)", 6, 0, 1)).is_none()
+}
+
+test "interface numbers come from as many rows as fit" {
+    let b: Vec<u8> = Vec.filled(4 + 2 * TABLE_ROW, 0)
+    put_int(mut b, 0, 3)
+    put_int(mut b, 4 + 512, 7)
+    put_int(mut b, 4 + TABLE_ROW + 512, 9)
+    assert win_interface_indexes(b) == [7, 9]
+    assert win_interface_indexes([]).is_empty()
+}
+
+test "a disk is busy for the time it isn't idle" {
+    let b: Vec<u8> = Vec.filled(88, 0)
+    put_word(mut b, 0, 4096)
+    put_word(mut b, 8, 512)
+    put_word(mut b, 32, 40_000_000)
+    put_word(mut b, 56, 100_000_000)
+    assert win_disk("Disk 0", b) == DiskCounters { name: "Disk 0", read: 4096, written: 512, busy_ms: 6000 }
+}
+
+test "the disk model ends at its zero, and may be missing" {
+    let b: Vec<u8> = Vec.filled(64, 0)
+    assert win_disk_model(b).is_none()
+    put_int(mut b, 16, 40)
+    b[40] = 'S'; b[41] = 'S'; b[42] = 'D'; b[43] = ' '
+    assert win_disk_model(b) == .Some("SSD")
+    put_int(mut b, 16, 900)
+    assert win_disk_model(b).is_none()
+}
+
+test "battery power reads both ways" {
+    let b: Vec<u8> = Vec.filled(32, 0)
+    assert win_battery(b).is_none()
+    b[1] = 1
+    b[3] = 1
+    put_int(mut b, 12, 50_000)
+    put_int(mut b, 16, 25_000)
+    // -10 W
+    put_int(mut b, 20, 0x1_0000_0000 - 10_000)
+    let .Some(d) = win_battery(b) else { assert false; return }
+    assert d.percent == 50.0 && d.charge == .Discharging && d.watts == .Some(10.0) && d.seconds == .Some(9000)
+    b[2] = 1
+    put_int(mut b, 20, 0x8000_0000)
+    let .Some(c) = win_battery(b) else { assert false; return }
+    assert c.charge == .Charging && c.watts.is_none() && c.seconds.is_none()
+}
+
+test "counter values that aren't ready are left out" {
+    let b: Vec<u8> = Vec.filled(48, 0)
+    put_word(mut b, 0, 64)
+    put_word(mut b, 16, std.f64.to_bits(12.5))
+    put_word(mut b, 24, 90)
+    put_int(mut b, 32, 0xC000_0BC6)
+    let got = win_counters(b, 2)
+    assert got.len() == 1 && got[0].name_at == 64 && got[0].value == 12.5
+}
+
+test "graphics counters add up per engine and card" {
+    let g = win_graphics([
+        ("pid_10_luid_0x00000000_0x0000C3D1_phys_0_eng_0_engtype_3D", 30.0)
+        ("pid_10_luid_0x00000000_0x0000C3D1_phys_0_eng_3_engtype_VideoDecode", 45.0)
+        ("pid_20_luid_0x00000000_0x0000C3D1_phys_0_eng_0_engtype_3D", 25.0)
+        ("pid_20_luid_0x00000001_0x00000002_phys_0_eng_0_engtype_3D", 5.0)
+        ("_Total", 99.0)
+    ])
+    assert g.processes.get_cloned(10) == .Some(45.0) && g.processes.get_cloned(20) == .Some(25.0)
+    assert g.cards.get_cloned(0xC3D1) == .Some(55.0)
+    assert g.cards.get_cloned(0x1_0000_0002) == .Some(5.0)
+    assert g.cards.len() == 2
+    assert win_gpu_adapter("luid_0x00000000_0x0000C3D1_phys_0") == .Some(0xC3D1)
+    assert win_gpu_adapter("luid_0xZZ_0x1_phys_0").is_none() && win_gpu_adapter("").is_none()
+}
+
+test "temperatures are in tenths of a kelvin" {
+    let .Some(t) = win_temperature("\\_TZ.THM0", 3231.5) else { assert false; return }
+    assert t.label == "Thermal zone THM0" && t.celsius > 49.999 && t.celsius < 50.001
+    assert win_temperature("x", 0.0).is_none()
+}
+
+test "Windows 11 is told from Windows 10 by its build" {
+    assert win_edition("Windows 10 Pro", "24H2", 26100) == "Windows 11 Pro 24H2"
+    assert win_edition("Windows 10 Home", "22H2", 19045) == "Windows 10 Home 22H2"
+    assert win_edition("Windows Server 2025 Datacenter", "", 26100) == "Windows Server 2025 Datacenter"
+}
+
+test "a notice fits the fixed fields Windows has for it" {
+    let title = "é".repeat(100)
+    let b = win_notice(0x1234, 0x99, Notice { title, body: "C: is nearly full", critical: true })
+    assert b.len() == 976 && int_at(b, 0) == 976 && word_at(b, 8) == 0x1234 && word_at(b, 32) == 0x99
+    assert wide_at(b, 304, 256) == "C: is nearly full"
+    // 63 characters and the closing zero.
+    assert wide_at(b, 820, 64) == "é".repeat(63) && int_at(b, 948) == 2
+    let cut: Vec<u8> = Vec.filled(8, 0)
+    // An emoji takes two units, and half of one would be no character.
+    put_wide(mut cut, 0, 4, "ab🙂")
+    assert wide_at(cut, 0, 4) == "ab"
+}
+
+test "settings go where Windows keeps them" {
+    assert win_settings_path(.Some("C:\\Users\\Ana\\AppData\\Roaming")) == .Some("C:\\Users\\Ana\\AppData\\Roaming\\SysPulse\\settings")
+    assert win_settings_path(.Some("Roaming")).is_none() && win_settings_path(.None).is_none()
+}

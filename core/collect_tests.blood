@@ -44,8 +44,9 @@ priv fn write_proc() needs { std.sys.Fs } fails { std.sys.IoError } {
     // 51 is a directory whose files have vanished: a process that exited after listing.
 }
 
+@target(os: "linux")
 test "a refresh collects everything, and rates need a second one" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake, Sockets.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake, Sockets.Fake, WinSys } {
         write_proc()?
         let c = Collector.new()
         std.sys.Clock.sleep(std.time.seconds(1))
@@ -78,8 +79,9 @@ test "a refresh collects everything, and rates need a second one" {
     }
 }
 
+@target(os: "linux")
 test "a reused PID starts afresh" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake, Sockets.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake, Sockets.Fake, WinSys } {
         write_proc()?
         let c = Collector.new()
         std.sys.Clock.sleep(std.time.seconds(1))
@@ -91,8 +93,9 @@ test "a reused PID starts afresh" {
     }
 }
 
+@target(os: "linux")
 test "one broken source leaves the other collectors working" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake, Sockets.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake, Sockets.Fake, WinSys } {
         write_proc()?
         put("/proc/meminfo", "garbage\n")?
         std.sys.Fs.remove("/proc/net/dev")?
@@ -109,8 +112,9 @@ test "one broken source leaves the other collectors working" {
     }
 }
 
+@target(os: "linux")
 test "each filesystem reports its own size or failure" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake, Sockets.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake, Sockets.Fake, WinSys } {
         write_proc()?
         let c = Collector.new()
         let .Ok(disks) = c.refresh().storage else { assert false; return }
@@ -151,8 +155,9 @@ priv fn write_machine() needs { std.sys.Fs } fails { std.sys.IoError } {
     }
 }
 
+@target(os: "linux")
 test "hardware readings: disks, graphics, sensors and batteries" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake, Sockets.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake, Sockets.Fake, WinSys } {
         write_machine()?
         let c = Collector.new()
         c.cards[0].slot = "0000:00:02.0"
@@ -188,8 +193,9 @@ test "hardware readings: disks, graphics, sensors and batteries" {
     }
 }
 
+@target(os: "linux")
 test "a failed look at the connections doesn't turn into a burst afterwards" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake, Sockets.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fake, Sockets.Fake, WinSys } {
         write_machine()?
         let c = Collector.new()
         std.sys.Clock.sleep(std.time.seconds(1))

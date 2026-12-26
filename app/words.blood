@@ -1,0 +1,6 @@
+/// Wording that depends on the system SysPulse was built for.
+namespace syspulse.app
+
+pub const NO_PROCESS_LIST: str = "The process list couldn't be read."
+
+pub fn here(linux: str, windows: str) -> str { if std.os.target() is .Windows { windows.clone() } else { linux.clone() } }

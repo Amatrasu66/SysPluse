@@ -24,17 +24,28 @@ priv fn notify(bus: str, notices: Vec<syspulse.core.Notice>) needs { syspulse.co
     for n in notices { syspulse.core.Notifier.send(bus, n)? }
 }
 
+/// How long Windows shows a notification. The icon it belongs to has to stay for as long.
+priv const NOTICE_NS: u64 = 10_000_000_000
+
 /// Owns the collector. Each job yields one answer; closing `jobs` ends it. Both channels hold one
 /// item, so nothing piles up behind a slow reading.
 priv fn work(jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, bus: str)
-    needs { std.sys.Fs, std.sys.Clock, syspulse.core.Disks, syspulse.core.Sockets, syspulse.core.Notifier }
+    needs { std.sys.Fs, std.sys.Clock, syspulse.core.Disks, syspulse.core.Sockets, syspulse.core.Notifier, syspulse.core.WinSys }
 {
+    let noticed_ns: u64 = 0
+    defer syspulse.core.Notifier.clear()
     let c = syspulse.core.Collector.new()
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed => return }
         let answer: Answer = match move job {
-            .Read => .Reading { snap: c.refresh() }
-            .Notify { notices } => .Notified { result: try notify(bus, notices) }
+            .Read => {
+                if noticed_ns > 0 && std.sys.Clock.now() > noticed_ns + NOTICE_NS { syspulse.core.Notifier.clear(); noticed_ns = 0 }
+                .Reading { snap: c.refresh() }
+            }
+            .Notify { notices } => {
+                noticed_ns = std.sys.Clock.now()
+                .Notified { result: try notify(bus, notices) }
+            }
         }
         if answers.send(move answer).is_err() { return }
     }
@@ -95,14 +106,15 @@ priv fn handle(mut s: State, move msg: Msg, jobs: std.sync.Channel<Job>, answers
 }
 
 /// The bundled font, found next to the program wherever it's started from.
-priv fn font_path() -> str needs { std.sys.Fs } {
+priv fn font_path() -> str needs { std.sys.Fs, syspulse.core.WinSys } {
+    if std.os.target() is .Windows { return "${syspulse.core.win_program_folder()}\\assets\\fonts\\B612-Regular.ttf" }
     let exe = std.sys.Fs.read_link("/proc/self/exe") ?? ""
     "${exe[..(exe.rfind("/") ?? 0)]}/assets/fonts/B612-Regular.ttf"
 }
 
 /// Runs the window until it closes. Answers false when none could be opened.
 priv fn run_window(mut s: State, jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>) -> bool
-    needs { ui.WindowHost, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, syspulse.core.Signals }
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, syspulse.core.Signals, syspulse.core.WinSys }
 {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
@@ -125,12 +137,17 @@ priv fn env(name: str) -> Option<str> needs { std.sys.Env } {
     if value.is_empty() { .None } else { .Some(value) }
 }
 
+priv fn settings_path() -> Option<str> needs { std.sys.Env } {
+    if std.os.target() is .Windows { return syspulse.core.win_settings_path(env("APPDATA")) }
+    syspulse.core.settings_path(env("XDG_CONFIG_HOME"), env("HOME"))
+}
+
 pub fn main() -> u8 {
-    provide { std.tasks.PoolTasks, std.sys.Host, syspulse.core.StatvfsSys, syspulse.core.LinuxSys, syspulse.core.Disks.Live, syspulse.core.Sockets.Live, syspulse.core.Notifier.Live, syspulse.core.Signals.Live, ui.WindowHost } {
+    provide { std.tasks.PoolTasks, std.sys.Host, syspulse.core.StatvfsSys, syspulse.core.LinuxSys, syspulse.core.WinSys, syspulse.core.Disks.Live, syspulse.core.Sockets.Live, syspulse.core.Notifier.Live, syspulse.core.Signals.Live, ui.WindowHost } {
         let jobs = std.sync.Channel.new<Job>(1)
         let answers = std.sync.Channel.new<Answer>(1)
         let s = State.new(syspulse.core.read_host())
-        s.settings_path = syspulse.core.settings_path(env("XDG_CONFIG_HOME"), env("HOME"))
+        s.settings_path = settings_path()
         s.restore(syspulse.core.load_settings(s.settings_path))
         let bus = env("DBUS_SESSION_BUS_ADDRESS") ?? (if env("XDG_RUNTIME_DIR") is .Some(d) { "unix:path=$d/bus" } else { "" })
         let opened = false
@@ -144,6 +161,8 @@ pub fn main() -> u8 {
         std.sync.Channel.release(move jobs)
         std.sync.Channel.release(move answers)
         if opened { return 0 }
+        syspulse.core.win_message("SysPulse couldn't open a window. It needs a graphics driver with Direct3D 12.")
+        if std.os.target() is .Windows { return 1 }
         std.sys.Stdio.eprintln("syspulse: couldn't open a window. It needs a Wayland or X11 session and a Vulkan driver.")
         1
     }

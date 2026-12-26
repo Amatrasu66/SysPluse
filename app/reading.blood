@@ -36,17 +36,17 @@ pub fn memory_reading(snap: syspulse.core.Snapshot) -> Reading {
 pub fn disk_reading(d: syspulse.core.FilesystemInfo) -> Reading {
     match d.usage {
         .Known(c) => Reading.share(.Some(c.percent()), 80.0, 92.0, "${syspulse.core.bytes_text(c.available)} free")
-        .Remote => Reading { context: "Network mount" }
+        .Remote => Reading { context: here("Network mount", "Network drive") }
         .Failed(e) => Reading { context: e.label() }
     }
 }
 
-/// The root filesystem, or the first one listed when `/` isn't.
+/// The system's own filesystem, or the first one listed.
 pub fn storage_reading(snap: syspulse.core.Snapshot) -> Reading {
     let disks = match snap.storage { .Ok(d) => d, .Err(e) => return Reading { context: e.label() } }
-    if disks.is_empty() { return Reading { context: "No disk filesystems" } }
+    if disks.is_empty() { return Reading { context: here("No disk filesystems", "No drives") } }
     let at: u64 = 0
-    for i in 0..disks.len() { if disks[i].mount.point == "/" { at = i } }
+    for i in 0..disks.len() { if disks[i].mount.point == here("/", "C:") { at = i } }
     let r = disk_reading(disks[at])
     r.context.push(" on ${disks[at].mount.point}")
     r

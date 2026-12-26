@@ -3,9 +3,9 @@ namespace syspulse.core
 
 @derive(Copy, Eq, Show)
 pub enum Signal {
-    /// SIGTERM: a request, so the program can save and tidy up.
+    /// A request, so the program can save and tidy up: SIGTERM, or closing its windows on Windows.
     End
-    /// SIGKILL: immediate, and the program can't refuse.
+    /// Immediate, and the program can't refuse: SIGKILL, or TerminateProcess on Windows.
     Kill
 }
 
@@ -14,8 +14,10 @@ pub enum SignalError {
     /// It has exited, or its PID belongs to another process by now.
     Gone
     Denied
-    /// PID 1 runs the system.
+    /// The system stops without it: PID 1, or what Windows marks as critical.
     Protected
+    /// Windows only: a program without a window has nothing to be asked through.
+    NoWindow
     Failed
 }
 
@@ -24,7 +26,8 @@ pub fn SignalError.label(e: SignalError) -> str {
         .Gone => "It has already ended"
         .Denied => "You don't have permission to end it"
         .Protected => "Ending it would stop the whole system"
-        .Failed => "The kernel refused the request"
+        .NoWindow => "It has no window to close, so it can only be force stopped"
+        .Failed => "The system refused the request"
     }
 }
 
@@ -36,10 +39,58 @@ priv fn refusal(code: i32) -> SignalError {
     match code { 1 => .Denied, 3 => .Gone, _ => .Failed }
 }
 
-pub layer Signals.Live: Signals needs { LinuxSys, std.sys.Fs } {
+/// Asks every window of the process to close, as the X button does.
+priv fn close_windows(pid: u64) needs { WinSys } fails { SignalError } {
+    if std.os.target() is .Windows {
+        let asked: u64 = 0
+        let refused = false
+        let at: Option<WinAddress> = .None
+        // Bounded, because windows can change places while they are being walked.
+        for _ in 0..10_000 {
+            at = WinSys.find_window(.None, at, .None, .None)
+            if at.is_none() { break }
+            let owner: u32 = 0
+            let _ = WinSys.window_process(at, mut owner)
+            if owner.to_u64() != pid || WinSys.window_visible(at) == 0 { continue }
+            // WM_CLOSE. Windows owned by an administrator's program refuse it.
+            if WinSys.post_message(at, 0x10, 0, 0) != 0 { asked += 1 } else { refused = true }
+        }
+        if asked > 0 { return }
+        fail if refused { SignalError.Denied } else { SignalError.NoWindow }
+    }
+}
+
+/// The open handle holds on to one process, so once its start time matches, the PID can't come to
+/// mean another one.
+priv fn win_signal(pid: u64, started: u64, signal: Signal) needs { WinSys } fails { SignalError } {
+    if std.os.target() is .Windows {
+        // 0 is the idle time and 4 is the kernel.
+        if pid <= 4 { fail SignalError.Protected }
+        // PROCESS_QUERY_LIMITED_INFORMATION, with PROCESS_TERMINATE when that is what's asked for.
+        let access: u32 = if signal == .Kill { 0x1001 } else { 0x1000 }
+        let process = WinSys.open_process(access, 0, pid.to_u32())
+        // ERROR_INVALID_PARAMETER means there's no such process.
+        if process == 0 { fail if WinSys.last_error() == 87 { SignalError.Gone } else { SignalError.Denied } }
+        defer { let _ = WinSys.close_handle(process) }
+        let created: u64 = 0
+        let ended: u64 = 0
+        let kernel: u64 = 0
+        let user: u64 = 0
+        if WinSys.process_times(process, mut created, mut ended, mut kernel, mut user) == 0 { fail SignalError.Failed }
+        if created != started || ended != 0 { fail SignalError.Gone }
+        // Windows stops with a blue screen when one of these ends.
+        let critical: i32 = 0
+        if WinSys.is_critical(process, mut critical) == 0 || critical != 0 { fail SignalError.Protected }
+        if signal == .End { close_windows(pid)?; return }
+        if WinSys.terminate_process(win_address(process), 1) == 0 { fail SignalError.Denied }
+    }
+}
+
+pub layer Signals.Live: Signals needs { LinuxSys, WinSys, std.sys.Fs } {
     /// A pidfd holds on to one process. Checking its start time after opening means the signal can't
     /// reach a newcomer that was given the same PID.
     fn send(pid: u64, started: u64, signal: Signal) fails { SignalError } {
+        if std.os.target() is .Windows { win_signal(pid, started, signal)?; return }
         if pid <= 1 { fail SignalError.Protected }
         let fd = LinuxSys.pidfd_open(pid.to_i32(), 0) catch { std.os.Errno { code } => fail refusal(code) }
         defer hang_up(fd)

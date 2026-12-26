@@ -94,7 +94,7 @@ priv fn busiest(mut v: ui.View<Msg>, snap: syspulse.core.Snapshot, w: f32, rows:
         }
         let list = match snap.processes {
             .Ok(l) => l
-            .Err(e) => { problem(mut v, "The process list couldn't be read from /proc.", e, look); return }
+            .Err(e) => { problem(mut v, NO_PROCESS_LIST, e, look); return }
         }
         let order = syspulse.core.select(list.items, "", syspulse.core.SortOrder { key: .Cpu, descending: true })
         let table = v.style(ui.Style { bg: .Some(look.ink.well), radius: 8.0, clip_children: true })

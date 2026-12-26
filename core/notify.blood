@@ -1,5 +1,6 @@
-/// Desktop notifications, sent straight to the session's D-Bus. Only the two calls this needs:
-/// `Hello`, then `org.freedesktop.Notifications.Notify`.
+/// Desktop notifications. On Linux they go straight to the session's D-Bus, with only the two calls
+/// this needs: `Hello`, then `org.freedesktop.Notifications.Notify`. On Windows they belong to an
+/// icon beside the clock.
 namespace syspulse.core
 
 @derive(Eq, Show)
@@ -156,6 +157,8 @@ pub fn find_answer(b: [u8], serial: u32) -> Option<bool> {
 
 pub shareable service Notifier {
     fn send(bus: str, n: Notice) fails { NotifyError };
+    /// Takes away what `send` left on screen: the icon Windows shows a notification with.
+    fn clear();
 }
 
 priv fn write_all(fd: i32, bytes: std.bytes.Bytes) needs { LinuxSys } fails { NotifyError } {
@@ -176,8 +179,45 @@ priv fn read_more(fd: i32, mut into: std.bytes.Bytes) needs { LinuxSys } fails {
     into.push_bytes(page[..n.to_u64()])
 }
 
-pub layer Notifier.Live: Notifier needs { LinuxSys } {
+/// The hidden window that owns the icon. Its title holds the PID, so a second SysPulse has its own.
+priv fn notice_window(make: bool) -> Option<WinAddress> needs { WinSys } {
+    if std.os.target() is .Windows {
+        // HWND_MESSAGE: a window that is never on screen.
+        let hidden = win_address(std.u64.MAX - 2)
+        let class = wide("STATIC")
+        let title = wide("SysPulse notices ${WinSys.process_id()}")
+        let found = WinSys.find_window(hidden, .None, .Some(class), .Some(title))
+        if found.is_some() || !make { return found }
+        return WinSys.create_window(0, class, title, 0, 0, 0, 0, 0, hidden, 0, 0, .None)
+    }
+    .None
+}
+
+priv fn win_notify(n: Notice) needs { WinSys } fails { NotifyError } {
+    if std.os.target() is .Windows {
+        let window = notice_window(true)
+        let .Some(owner) = window else { fail NotifyError.Io }
+        let data = win_notice(owner.addr, WinSys.load_icon(0, 32512), n)
+        // NIM_MODIFY for an icon that's still there from the last one, otherwise NIM_ADD.
+        if WinSys.notify_icon(1, mut data) != 0 { return }
+        if WinSys.notify_icon(0, mut data) == 0 { fail NotifyError.NoService }
+    }
+}
+
+priv fn win_clear() needs { WinSys } {
+    if std.os.target() is .Windows {
+        let .Some(owner) = notice_window(false) else { return }
+        let data = win_notice(owner.addr, 0, Notice { title: "", body: "", critical: false })
+        // NIM_DELETE
+        let _ = WinSys.notify_icon(2, mut data)
+    }
+}
+
+pub layer Notifier.Live: Notifier needs { LinuxSys, WinSys } {
+    fn clear() { win_clear() }
+
     fn send(bus: str, n: Notice) fails { NotifyError } {
+        if std.os.target() is .Windows { win_notify(n)?; return }
         let .Some(name) = parse_bus_address(bus) else { fail NotifyError.NoBus }
         // `sun_path` holds 108 bytes, with room for a closing NUL.
         if name.is_empty() || name.len() > 107 { fail NotifyError.NoBus }

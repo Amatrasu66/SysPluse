@@ -1,7 +1,7 @@
 /// What the window knows and how messages change it. Nothing here touches the host.
 namespace syspulse.app
 
-pub const VERSION: str = "0.4.0"
+pub const VERSION: str = "0.5.0"
 pub const BLOOD_VERSION: str = "0.0.23"
 
 @derive(Copy, Eq, Show)

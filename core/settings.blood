@@ -82,6 +82,12 @@ pub fn settings_path(config: Option<str>, home: Option<str>) -> Option<str> {
     .None
 }
 
+/// `%APPDATA%\\SysPulse\\settings`, where Windows programs keep what follows the user.
+pub fn win_settings_path(roaming: Option<str>) -> Option<str> {
+    let base = roaming?
+    if std.path.is_abs_in(.Windows, base) { .Some("$base\\SysPulse\\settings") } else { .None }
+}
+
 pub fn load_settings(path: Option<str>) -> Settings needs { std.sys.Fs } {
     let .Some(at) = path else { return Settings {} }
     parse_settings(std.text.from_utf8_lossy(std.sys.Fs.read(at) ?? []))

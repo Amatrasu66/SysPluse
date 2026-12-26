@@ -122,6 +122,8 @@ priv fn dump(family: u8, mut out: Vec<SocketCount>) needs { LinuxSys } fails { C
 
 pub layer Sockets.Live: Sockets needs { LinuxSys } {
     fn tcp() -> Vec<SocketCount> fails { CollectError } {
+        // Windows only counts a connection's bytes for administrators.
+        if std.os.target() is .Windows { fail CollectError.Unavailable }
         let out: Vec<SocketCount> = []
         dump(AF_INET, mut out)?
         dump(AF_INET6, mut out)?

@@ -1,0 +1,140 @@
+/// The Win32 calls behind the Windows port. Buffers whose layout matters are plain bytes here and
+/// are decoded in `win_layout.blood`, which runs, and is tested, on any system.
+namespace syspulse.core
+
+/// An address Windows handed out, for calls that take or return a pointer that may be NULL.
+@derive(Copy)
+@repr(transparent)
+pub struct WinAddress { priv addr: u64 }
+
+pub fn win_address(addr: u64) -> Option<WinAddress> { if addr == 0 { .None } else { .Some(WinAddress { addr }) } }
+
+pub shareable extern service WinSys {
+    @target(os: "windows")
+    priv fn last_error() -> u32 = "GetLastError";
+    @target(os: "windows")
+    priv fn close_handle(handle: u64) -> i32 = "CloseHandle";
+    @target(os: "windows")
+    priv fn tick_count() -> u64 = "GetTickCount64";
+    @target(os: "windows")
+    priv fn process_id() -> u32 = "GetCurrentProcessId";
+    /// Keeps Windows from showing its own "insert a disk" window. Applies to the calling thread.
+    @target(os: "windows")
+    priv fn set_error_mode(mode: u32, mut old: u32) -> i32 = "SetThreadErrorMode";
+    @target(os: "windows")
+    priv fn copy_text(@ptr mut into: [u16], from: Option<WinAddress>, room: i32) -> Option<WinAddress> = "lstrcpynW";
+    @target(os: "windows")
+    priv fn module_path(module: u64, @ptr mut into: [u16], room: u32) -> u32 = "GetModuleFileNameW";
+    @target(os: "windows")
+    priv fn computer_name(kind: u32, @ptr mut into: [u16], mut room: u32) -> i32 = "GetComputerNameExW";
+
+    @target(os: "windows")
+    priv fn query_system(class: u32, @ptr mut into: [u8], size: u32, mut needed: u32) -> i32 = "NtQuerySystemInformation";
+    @target(os: "windows")
+    priv fn system_version(@ptr mut into: [u8]) -> i32 = "RtlGetVersion";
+    @target(os: "windows")
+    priv fn memory_status(@ptr mut into: [u8]) -> i32 = "GlobalMemoryStatusEx";
+    @target(os: "windows")
+    priv fn power_information(level: i32, input: Option<WinAddress>, input_size: u32, @ptr mut into: [u8], size: u32) -> i32 = "CallNtPowerInformation";
+
+    @target(os: "windows")
+    priv fn open_process(access: u32, inherit: i32, pid: u32) -> u64 = "OpenProcess";
+    @target(os: "windows")
+    priv fn process_times(process: u64, mut created: u64, mut ended: u64, mut kernel: u64, mut user: u64) -> i32 = "GetProcessTimes";
+    @target(os: "windows")
+    priv fn is_critical(process: u64, mut critical: i32) -> i32 = "IsProcessCritical";
+    @target(os: "windows")
+    priv fn terminate_process(process: Option<WinAddress>, code: u32) -> i32 = "TerminateProcess";
+    @target(os: "windows")
+    priv fn open_token(process: u64, access: u32, mut token: u64) -> i32 = "OpenProcessToken";
+    @target(os: "windows")
+    priv fn token_information(token: u64, class: u32, @ptr mut into: [u8], size: u32, mut needed: u32) -> i32 = "GetTokenInformation";
+    @target(os: "windows")
+    priv fn account_name(server: Option<WinAddress>, @ptr sid: [u8], @ptr mut name: [u16], mut name_room: u32, @ptr mut domain: [u16], mut domain_room: u32, mut kind: u32) -> i32 = "LookupAccountSidW";
+
+    @target(os: "windows")
+    priv fn registry_open(root: u64, @ptr path: [u16], options: u32, access: u32, mut key: u64) -> i32 = "RegOpenKeyExW";
+    @target(os: "windows")
+    priv fn registry_child(key: u64, index: u32, @ptr mut name: [u16], mut room: u32, reserved: Option<WinAddress>, class: Option<WinAddress>, class_room: Option<WinAddress>, written: Option<WinAddress>) -> i32 = "RegEnumKeyExW";
+    @target(os: "windows")
+    priv fn registry_value(root: u64, @ptr path: [u16], @ptr name: [u16], accept: u32, mut kind: u32, @ptr mut into: [u8], mut size: u32) -> i32 = "RegGetValueW";
+    @target(os: "windows")
+    priv fn registry_close(key: u64) -> i32 = "RegCloseKey";
+
+    @target(os: "windows")
+    priv fn drives() -> u32 = "GetLogicalDrives";
+    @target(os: "windows")
+    priv fn drive_kind(@ptr root: [u16]) -> u32 = "GetDriveTypeW";
+    @target(os: "windows")
+    priv fn volume_information(@ptr root: [u16], @ptr mut label: [u16], label_room: u32, mut serial: u32, mut longest: u32, mut flags: u32, @ptr mut system: [u16], system_room: u32) -> i32 = "GetVolumeInformationW";
+    @target(os: "windows")
+    priv fn free_space(@ptr root: [u16], mut available: u64, mut total: u64, mut free: u64) -> i32 = "GetDiskFreeSpaceExW";
+    @target(os: "windows")
+    priv fn open_device(@ptr path: [u16], access: u32, share: u32, security: Option<WinAddress>, create: u32, flags: u32, template: u64) -> u64 = "CreateFileW";
+    @target(os: "windows")
+    priv fn device_control(device: u64, code: u32, @ptr input: [u8], input_size: u32, @ptr mut into: [u8], size: u32, mut returned: u32, overlapped: Option<WinAddress>) -> i32 = "DeviceIoControl";
+
+    @target(os: "windows")
+    priv fn interface_table(@ptr mut into: [u8], mut size: u32, sorted: i32) -> u32 = "GetIfTable";
+    @target(os: "windows")
+    priv fn interface_entry(@ptr mut row: [u8]) -> u32 = "GetIfEntry2";
+    /// Looks in the local routing table; nothing is sent to the address.
+    @target(os: "windows")
+    priv fn best_interface(address: u32, mut index: u32) -> u32 = "GetBestInterface";
+
+    @target(os: "windows")
+    priv fn counters_open(source: Option<WinAddress>, user: u64, mut query: u64) -> i32 = "PdhOpenQueryW";
+    @target(os: "windows")
+    priv fn counters_add(query: u64, @ptr path: [u16], user: u64, mut counter: u64) -> i32 = "PdhAddEnglishCounterW";
+    @target(os: "windows")
+    priv fn counters_collect(query: u64) -> i32 = "PdhCollectQueryData";
+    @target(os: "windows")
+    priv fn counter_values(counter: u64, format: u32, mut size: u32, mut count: u32, @ptr mut into: [u8]) -> i32 = "PdhGetFormattedCounterArrayW";
+
+    @target(os: "windows")
+    priv fn find_window(parent: Option<WinAddress>, after: Option<WinAddress>, @ptr class: Option<[u16]>, @ptr title: Option<[u16]>) -> Option<WinAddress> = "FindWindowExW";
+    @target(os: "windows")
+    priv fn window_process(window: Option<WinAddress>, mut pid: u32) -> u32 = "GetWindowThreadProcessId";
+    @target(os: "windows")
+    priv fn window_visible(window: Option<WinAddress>) -> i32 = "IsWindowVisible";
+    @target(os: "windows")
+    priv fn post_message(window: Option<WinAddress>, message: u32, w: u64, l: u64) -> i32 = "PostMessageW";
+    @target(os: "windows")
+    priv fn create_window(extended: u32, @ptr class: [u16], @ptr title: [u16], style: u32, x: i32, y: i32, w: i32, h: i32, parent: Option<WinAddress>, menu: u64, instance: u64, data: Option<WinAddress>) -> Option<WinAddress> = "CreateWindowExW";
+    @target(os: "windows")
+    priv fn load_icon(instance: u64, name: u64) -> u64 = "LoadIconW";
+    @target(os: "windows")
+    priv fn notify_icon(action: u32, @ptr mut data: [u8]) -> i32 = "Shell_NotifyIconW";
+    @target(os: "windows")
+    priv fn message_box(owner: u64, @ptr text: [u16], @ptr title: [u16], kind: u32) -> i32 = "MessageBoxW";
+}
+
+/// Text as Windows takes it: UTF-16 with a closing zero.
+fn wide(text: str) -> Vec<u16> {
+    let out = std.utf16.utf8_to_utf16(text)
+    out.push(0)
+    out
+}
+
+/// The text up to the first zero.
+fn narrow(units: [u16]) -> str {
+    let n: u64 = 0
+    while n < units.len() && units[n] != 0 { n += 1 }
+    std.utf16.utf16_to_utf8_lossy(units[..n])
+}
+
+/// Tells the user something when there's no window to say it in. Windows programs have no terminal.
+pub fn win_message(text: str) needs { WinSys } {
+    if std.os.target() is .Windows { let _ = WinSys.message_box(0, wide(text), wide("SysPulse"), 0x10) }
+}
+
+/// The folder the program itself is in.
+pub fn win_program_folder() -> str needs { WinSys } {
+    if std.os.target() is .Windows {
+        let path: Vec<u16> = Vec.filled(32768, 0)
+        let _ = WinSys.module_path(0, mut path, 32768)
+        let text = narrow(path)
+        return text[..(text.rfind("\\") ?? 0)].clone()
+    }
+    ""
+}

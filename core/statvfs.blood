@@ -41,6 +41,8 @@ pub shareable service Disks {
 
 pub layer Disks.Live: Disks needs { StatvfsSys } {
     fn capacity(point: str) -> StatvfsRaw fails { CollectError } {
+        // Windows' drives are measured in `win_collect.blood`.
+        if std.os.target() is .Windows { fail CollectError.Unavailable }
         let raw = StatvfsRaw {}
         provide { std.mem.Arena } {
             let path = std.ffi.CStr.from_str(point) catch { std.Malformed => fail CollectError.Parse }

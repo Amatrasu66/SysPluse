@@ -41,6 +41,7 @@ test "impossible capacities are refused" {
     assert StatvfsRaw { bsize: 4096, frsize: 4096, blocks: std.u64.MAX, bfree: 0 }.capacity().is_none()
 }
 
+@target(os: "linux")
 test "statvfs answers for the root and fails for a missing path" {
     provide { StatvfsSys, Disks.Live } {
         let c = Disks.capacity("/")?.capacity() ?? Capacity { total: 0, used: 0, available: 0 }

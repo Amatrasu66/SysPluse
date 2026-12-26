@@ -23,7 +23,7 @@ pub struct Snapshot {
 }
 
 /// What the last refresh knew about a process.
-priv struct SeenProcess {
+struct SeenProcess {
     started: u64
     ticks: u64
     user: Option<str>
@@ -38,22 +38,24 @@ priv struct ProcessRow {
 pub struct Collector {
     priv units: ProcessUnits
     priv users: Map<u64, str>
-    priv seq: u64 = 0
-    priv cpu: Option<CpuSample> = .None
-    priv net: Vec<NetCounters> = []
-    priv net_at: u64 = 0
-    priv seen: Map<u64, SeenProcess> = []
-    priv processes_at: u64 = 0
-    priv cpus: u64 = 1
-    priv disks: Vec<DiskCounters> = []
-    priv disks_at: u64 = 0
+    seq: u64 = 0
+    cpu: Option<CpuSample> = .None
+    net: Vec<NetCounters> = []
+    net_at: u64 = 0
+    seen: Map<u64, SeenProcess> = []
+    processes_at: u64 = 0
+    cpus: u64 = 1
+    disks: Vec<DiskCounters> = []
+    disks_at: u64 = 0
     priv sockets: Map<u64, SocketCount> = []
     /// Engine time by card, client and engine.
     priv engines: Map<str, u64> = []
     priv engines_at: u64 = 0
     /// Zero while the last look at the connections failed.
     priv sockets_at: u64 = 0
-    priv cards: Vec<Card> = []
+    cards: Vec<Card> = []
+    /// Only used on Windows.
+    win: WinState = WinState {}
 }
 
 /// Reads a whole pseudo-file. Names inside may be any bytes, so invalid UTF-8 is replaced.
@@ -70,7 +72,8 @@ priv fn read_line(path: str) -> Option<str> needs { std.sys.Fs } {
     if line.is_empty() { .None } else { .Some(line) }
 }
 
-pub fn read_host() -> HostInfo needs { std.sys.Fs } {
+pub fn read_host() -> HostInfo needs { std.sys.Fs, WinSys } {
+    if std.os.target() is .Windows { return win_host() }
     HostInfo {
         hostname: read_line("/proc/sys/kernel/hostname")
         kernel: read_line("/proc/sys/kernel/osrelease")
@@ -80,7 +83,8 @@ pub fn read_host() -> HostInfo needs { std.sys.Fs } {
     }
 }
 
-pub fn Collector.new() -> Collector needs { std.sys.Fs } {
+pub fn Collector.new() -> Collector needs { std.sys.Fs, WinSys } {
+    if std.os.target() is .Windows { return Collector { units: ProcessUnits {}, users: Map.new(), win: win_start() } }
     let auxv = std.sys.Fs.read("/proc/self/auxv") ?? []
     let c = Collector { units: parse_auxv(auxv), users: parse_passwd(read_text("/etc/passwd") ?? "") }
     c.cards = find_cards()
@@ -284,7 +288,7 @@ priv fn collect_batteries() -> Vec<Battery> needs { std.sys.Fs } {
 }
 
 /// What stays the same about a graphics card while the program runs.
-priv struct Card { path: str, slot: str, name: str, driver: str }
+struct Card { path: str, slot: str, name: str, driver: str, memory: Option<u64> = .None }
 
 priv fn last_part(path: str) -> str { let parts = path.split("/"); parts[parts.len() - 1].clone() }
 
@@ -429,7 +433,8 @@ priv fn collect_gpus(cards: Vec<Card>, programs: Vec<(str, f64)>) -> Vec<Gpu> ne
 }
 
 /// One refresh. Each collector succeeds or fails on its own.
-pub fn Collector.refresh(mut c: Collector) -> Snapshot needs { std.sys.Fs, std.sys.Clock, Disks, Sockets } {
+pub fn Collector.refresh(mut c: Collector) -> Snapshot needs { std.sys.Fs, std.sys.Clock, Disks, Sockets, WinSys } {
+    if std.os.target() is .Windows { return win_refresh(mut c) }
     let start = std.sys.Clock.now()
     let cpu = try collect_cpu(mut c)
     let memory = try collect_memory()

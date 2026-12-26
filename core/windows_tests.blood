@@ -1,0 +1,139 @@
+/// The real calls, on a real Windows. These don't run anywhere else.
+namespace syspulse.core
+
+@target(os: "windows")
+test "Windows answers every reading" {
+    provide { std.sys.Host, StatvfsSys, LinuxSys, WinSys, Disks.Live, Sockets.Live } {
+        let host = read_host()
+        assert host.hostname.is_some() && host.cpu_model.is_some()
+        assert (host.distro ?? "").starts_with("Windows") && (host.kernel ?? "").starts_with("10.0.")
+
+        let c = Collector.new()
+        let first = c.refresh()
+        assert first.took_ns > 0
+        std.sys.Clock.sleep(std.time.seconds(1))
+        let s = c.refresh()
+
+        let .Ok(cpu) = s.cpu else { assert false; return }
+        let percent = cpu.percent ?? -1.0
+        assert percent >= 0.0 && percent <= 100.0 && cpu.cores.len() > 0
+        let .Ok(memory) = s.memory else { assert false; return }
+        assert memory.total > 1_000_000_000 && memory.used > 0 && memory.used < memory.total
+        assert memory.free + memory.cached == memory.available
+        let .Ok(system) = s.system else { assert false; return }
+        assert system.uptime_s > 0 && system.load.is_none()
+
+        let .Ok(drives) = s.storage else { assert false; return }
+        let found = false
+        for d in drives {
+            if d.mount.point != "C:" { continue }
+            found = true
+            let .Known(size) = d.usage else { assert false; return }
+            assert d.mount.kind == "NTFS" && size.used > 0 && size.used + size.available <= size.total
+        }
+        assert found
+        let .Ok(disks) = s.disks else { assert false; return }
+        assert disks.len() > 0 && disks[0].read_total > 0 && disks[0].read_rate.is_some() && disks[0].busy.is_some()
+
+        let .Ok(net) = s.network else { assert false; return }
+        let .Some(primary) = net.primary else { assert false; return }
+        let same = net.interfaces.find_index { i => i.name == primary }
+        assert same.is_some() && net.interfaces[same ?? 0].rx_total > 0 && net.interfaces[same ?? 0].rx_rate.is_some()
+        for i in 0..net.interfaces.len() { for k in 0..i { assert net.interfaces[i].name != net.interfaces[k].name } }
+    }
+}
+
+@target(os: "windows")
+test "Windows' processes have names, owners and figures" {
+    provide { std.sys.Host, StatvfsSys, LinuxSys, WinSys, Disks.Live, Sockets.Live } {
+        let c = Collector.new()
+        let _ = c.refresh()
+        std.sys.Clock.sleep(std.time.millis(500))
+        let s = c.refresh()
+        let .Ok(list) = s.processes else { assert false; return }
+        assert list.items.len() > 20
+        let own = WinSys.process_id().to_u64()
+        let seen = false
+        let kernel = false
+        for p in list.items {
+            assert !p.name.is_empty() && p.pid > 0
+            if p.pid == 4 { kernel = p.name == "System" }
+            if p.pid != own { continue }
+            seen = true
+            assert p.name.ends_with(".exe") && p.user.is_some() && p.memory > 100_000 && p.cpu.is_some() && p.started > 0
+        }
+        assert seen && kernel
+        assert s.sockets.is_err()
+    }
+}
+
+/// The start time of a process in a fresh list, or zero when it isn't there.
+priv fn started_of(pid: u64) -> u64 needs { WinSys } {
+    let list = (try win_processes(query_system(5, 1_048_576) ?? [])).ok() ?? []
+    for p in list { if p.pid == pid { return p.started } }
+    0
+}
+
+/// The refusal, or `.None` when the request was accepted.
+priv fn refused(pid: u64, started: u64, signal: Signal) -> Option<SignalError> needs { Signals } {
+    (try Signals.send(pid, started, signal)).err()
+}
+
+@target(os: "windows")
+test "force stop ends the right process and no other" {
+    provide { std.sys.Host, LinuxSys, WinSys, Signals.Live } {
+        let cmd = std.sys.command("ping.exe")
+        for word in ["-n", "60", "127.0.0.1"] { std.sys.arg(mut cmd, word) }
+        let child = std.sys.spawn_stdin(cmd)?
+        let pid = child.pid().to_u64()
+        let started = started_of(pid)
+        // Another start time means another process, even with this PID.
+        let newcomer = refused(pid, started + 1, .Kill)
+        // Ping has no window to close.
+        let windowless = refused(pid, started, .End)
+        let before = started_of(pid)
+        let killed = refused(pid, started, .Kill)
+        let exit = try child.close_exit()
+        assert started > 0 && before == started
+        assert newcomer == .Some(SignalError.Gone) && windowless == .Some(SignalError.NoWindow)
+        assert killed.is_none() && exit.is_ok()
+        assert refused(pid, started, .Kill) == .Some(SignalError.Gone)
+    }
+}
+
+@target(os: "windows")
+test "ending a program with a window closes it as the X button does" {
+    provide { std.sys.Host, LinuxSys, WinSys, Signals.Live } {
+        let child = std.sys.spawn_stdin(std.sys.command("charmap.exe"))?
+        let pid = child.pid().to_u64()
+        let started = started_of(pid)
+        let asked = false
+        // The window takes a moment to appear.
+        for _ in 0..100 {
+            if refused(pid, started, .End).is_none() { asked = true; break }
+            std.sys.Clock.sleep(std.time.millis(100))
+        }
+        if !asked { let _ = refused(pid, started, .Kill) }
+        let exit = child.close_exit()?
+        assert asked && exit is .Code { code: 0 }
+    }
+}
+
+@target(os: "windows")
+test "Windows' own processes are left alone" {
+    provide { std.sys.Host, LinuxSys, WinSys, Signals.Live } {
+        assert (try Signals.send(4, 0, .Kill)).err() == .Some(SignalError.Protected)
+        let tried: u64 = 0
+        let list = query_system(5, 1_048_576)?
+        defer keep(list)
+        for p in win_processes(list)? {
+            let name: Vec<u16> = Vec.filled(64, 0)
+            let _ = WinSys.copy_text(mut name, win_address(p.name_at), 64)
+            // `.End` never stops anything by force, so this is safe even if the check were broken.
+            if narrow(name) != "csrss.exe" { continue }
+            tried += 1
+            assert (try Signals.send(p.pid, p.started, .End)).is_err()
+        }
+        assert tried > 0
+    }
+}

@@ -72,7 +72,7 @@ pub fn state_label(state: u8) -> str {
         'S' => "Sleeping"
         'D' => "Disk wait"
         'Z' => "Zombie"
-        'T' => "Stopped"
+        'T' => if std.os.target() is .Windows { "Suspended" } else { "Stopped" }
         't' => "Traced"
         'I' => "Idle"
         'X' => "Dead"
